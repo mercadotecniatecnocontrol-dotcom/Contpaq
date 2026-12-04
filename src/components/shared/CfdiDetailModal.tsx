@@ -43,7 +43,7 @@ export const CfdiDetailModal: React.FC = () => {
   );
 
   return (
-    <div className="animate-modal-backdrop fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-[2px]">
+    <div className="no-print animate-modal-backdrop fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-[2px]">
       <div className="animate-drawer-right flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">

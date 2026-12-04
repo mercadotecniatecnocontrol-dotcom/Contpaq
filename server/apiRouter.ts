@@ -97,7 +97,6 @@ export async function handleApiRequest(
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
 
-  // CORS dinámico para orígenes locales / LAN privada (sin fijar 127.0.0.1 para otros orígenes)
   const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
   const isLocalOrLanOrigin =
     /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?$/i.test(
@@ -121,13 +120,11 @@ export async function handleApiRequest(
     return true;
   }
 
-  // Protección anti-CSRF por Origin en peticiones con escritura
   if (reqOrigin && !isLocalOrLanOrigin && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
     sendJson(res, 403, { ok: false, error: 'Origen no autorizado.' });
     return true;
   }
 
-  // Rate limiting
   const clientIp = String(req.socket?.remoteAddress || '127.0.0.1');
   const rate = checkRateLimit(clientIp);
   if (!rate.allowed) {
@@ -157,7 +154,6 @@ export async function handleApiRequest(
         return true;
       }
 
-      // Portal limpio sin empresas registradas aún (propietario autorizado)
       if (fullState.empresas.length === 0 && healthSession.user.rol === 'propietario') {
         const rawStats = backendStorage.getStorageStats();
         sendJson(res, 200, {
@@ -199,10 +195,10 @@ export async function handleApiRequest(
         access.rol === 'propietario'
           ? getPublicVaultStatus(access.empresaId)
           : {
-              configuredInVault: false,
-              algoritmo: 'AES-256-GCM',
-              kdf: 'PBKDF2-SHA512-100000',
-            };
+            configuredInVault: false,
+            algoritmo: 'AES-256-GCM',
+            kdf: 'PBKDF2-SHA512-100000',
+          };
 
       sendJson(res, 200, {
         ok: true,
@@ -223,7 +219,6 @@ export async function handleApiRequest(
       return true;
     }
 
-    // 1.1 GET /api/auth/me — Validar sesión activa
     if (method === 'GET' && pathname === '/api/auth/me') {
       const session = getAuthenticatedSession(req);
       sendJson(res, 200, {
@@ -354,7 +349,6 @@ export async function handleApiRequest(
 
     const sessionUser = session.user;
 
-    // 1.4 POST /api/auth/change-password — Cambiar contraseña de la cuenta activa
     if (method === 'POST' && pathname === '/api/auth/change-password') {
       const raw = await readRequestBody(req);
       const body = safeJsonParse<{
@@ -553,23 +547,9 @@ export async function handleApiRequest(
       const existingEfirma = state.efirmas.find((e) => e.empresa_id === emp.id);
       const updatedEfirmas = existingEfirma
         ? state.efirmas.map((e) =>
-            e.empresa_id === emp.id
-              ? {
-                  ...e,
-                  numero_serie: validation.numeroSerie!,
-                  rfc_certificado: validation.rfcCertificado!,
-                  vigencia_desde: validation.vigenciaDesde!,
-                  vigencia_hasta: validation.vigenciaHasta!,
-                  estado: estadoEfirma as 'activa' | 'por_vencer' | 'vencida',
-                  actualizada_en: nowIso,
-                  actualizada_por: sessionUser.nombre,
-                }
-              : e,
-          )
-        : [
-            ...state.efirmas,
-            {
-              empresa_id: emp.id,
+          e.empresa_id === emp.id
+            ? {
+              ...e,
               numero_serie: validation.numeroSerie!,
               rfc_certificado: validation.rfcCertificado!,
               vigencia_desde: validation.vigenciaDesde!,
@@ -577,8 +557,22 @@ export async function handleApiRequest(
               estado: estadoEfirma as 'activa' | 'por_vencer' | 'vencida',
               actualizada_en: nowIso,
               actualizada_por: sessionUser.nombre,
-            },
-          ];
+            }
+            : e,
+        )
+        : [
+          ...state.efirmas,
+          {
+            empresa_id: emp.id,
+            numero_serie: validation.numeroSerie!,
+            rfc_certificado: validation.rfcCertificado!,
+            vigencia_desde: validation.vigenciaDesde!,
+            vigencia_hasta: validation.vigenciaHasta!,
+            estado: estadoEfirma as 'activa' | 'por_vencer' | 'vencida',
+            actualizada_en: nowIso,
+            actualizada_por: sessionUser.nombre,
+          },
+        ];
 
       const nextState: FiscalDatabaseState = {
         ...state,

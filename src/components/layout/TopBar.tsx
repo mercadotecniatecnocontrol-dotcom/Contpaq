@@ -7,14 +7,12 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
-  KeyRound,
   LogOut,
   Menu,
   Settings,
   Shield,
   Sparkles,
   Star,
-  X,
 } from 'lucide-react';
 import type { FiscalRoute, PreferenciasNotificacion } from '../../types/fiscal';
 import {
@@ -56,7 +54,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
     assistantThinking,
     explainCurrentPageWithAssistant,
     logout,
-    changePassword,
   } = useFiscal();
   const activeGuide = PAGE_GUIDE_CATALOG[activeRoute] || PAGE_GUIDE_CATALOG.dashboard;
 
@@ -65,43 +62,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
   const [notifTab, setNotifTab] = useState<'todas' | 'no_leidas' | 'leidas'>('todas');
   const [showNotifConfig, setShowNotifConfig] = useState(false);
   const [roleOpen, setRoleOpen] = useState(false);
-  const [pwdModalOpen, setPwdModalOpen] = useState(false);
-  const [currentPwd, setCurrentPwd] = useState('');
-  const [newPwd, setNewPwd] = useState('');
-  const [confirmPwd, setConfirmPwd] = useState('');
-  const [pwdError, setPwdError] = useState('');
-  const [pwdSaving, setPwdSaving] = useState(false);
-
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwdError('');
-    if (newPwd.length < 8) {
-      setPwdError('La nueva contraseña debe tener al menos 8 caracteres.');
-      return;
-    }
-    if (!/[A-Za-z]/.test(newPwd) || !/\d/.test(newPwd)) {
-      setPwdError('La nueva contraseña debe combinar letras y al menos un número.');
-      return;
-    }
-    if (newPwd !== confirmPwd) {
-      setPwdError('La confirmación no coincide con la nueva contraseña.');
-      return;
-    }
-    setPwdSaving(true);
-    try {
-      const res = await changePassword({ currentPassword: currentPwd, newPassword: newPwd });
-      if (!res.ok) {
-        setPwdError(res.error || 'No se pudo actualizar la contraseña.');
-        return;
-      }
-      setCurrentPwd('');
-      setNewPwd('');
-      setConfirmPwd('');
-      setPwdModalOpen(false);
-    } finally {
-      setPwdSaving(false);
-    }
-  };
 
   const companyRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -498,18 +458,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                   type="button"
                   onClick={() => {
                     setRoleOpen(false);
-                    setPwdError('');
-                    setPwdModalOpen(true);
-                  }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-blue-700" />
-                  Cambiar contraseña
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRoleOpen(false);
                     void logout();
                   }}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
@@ -523,100 +471,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
         </div>
       </div>
       </header>
-
-      {/* Modal de cambio de contraseña */}
-      {pwdModalOpen && (
-        <div className="animate-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-          <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-blue-700" />
-                <h2 className="text-base font-bold text-slate-900">Cambiar contraseña</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPwdModalOpen(false)}
-                aria-label="Cerrar"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-3.5 text-xs">
-              <p className="text-slate-500">
-                Cuenta activa: <strong className="text-slate-800">{currentUser.correo}</strong>
-              </p>
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Contraseña actual *
-                </label>
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={currentPwd}
-                  onChange={(e) => setCurrentPwd(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Nueva contraseña *
-                </label>
-                <input
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={newPwd}
-                  onChange={(e) => setNewPwd(e.target.value)}
-                  placeholder="Mínimo 8 caracteres (letras y números)"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Confirmar nueva contraseña *
-                </label>
-                <input
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={confirmPwd}
-                  onChange={(e) => setConfirmPwd(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              {pwdError && (
-                <p className="rounded-lg bg-rose-50 px-3 py-2 font-medium text-rose-700">
-                  {pwdError}
-                </p>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPwdModalOpen(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={pwdSaving}
-                  className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {pwdSaving ? 'Actualizando...' : 'Guardar nueva contraseña'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </>
   );
 };

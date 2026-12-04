@@ -1,7 +1,7 @@
 // Protección en tiempo de ejecución del cliente (Portal Operativo Tecnocontrol)
 // 1. Aviso formal anti Self-XSS + blindaje de consola
 // 2. Prevención de Clickjacking (frame-busting)
-// 3. Disuasión de inspección de código (F12, Ctrl+Shift+I/J/C, Ctrl+U y menú contextual fuera de inputs)
+// 3. Disuasión de atajos de inspección (F12, Ctrl+Shift+I/J/C, Ctrl+U)
 
 let initialized = false;
 
@@ -81,22 +81,6 @@ export function initRuntimeSecurity(): void {
       if (isDevToolsShortcut) {
         e.preventDefault();
         e.stopPropagation();
-      }
-    },
-    true,
-  );
-
-  // 4. Bloquear menú contextual ("Inspeccionar" / "Ver código fuente") excepto dentro de campos editables
-  window.addEventListener(
-    'contextmenu',
-    (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        Boolean(target?.isContentEditable);
-      if (!isEditable) {
-        e.preventDefault();
       }
     },
     true,

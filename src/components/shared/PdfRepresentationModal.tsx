@@ -21,8 +21,8 @@ export const PdfRepresentationModal: React.FC = () => {
   const conceptos = db.conceptos.filter((c) => c.uuid === cfdi.uuid);
 
   return (
-    <div className="animate-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-[2px] sm:p-6">
-      <div className="animate-modal-pop flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div className="animate-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-[2px] sm:p-6 print:static print:inset-auto print:block print:bg-white print:p-0">
+      <div className="animate-modal-pop flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl print:max-h-none print:max-w-none print:overflow-visible print:rounded-none print:shadow-none">
         {/* Toolbar */}
         <div className="no-print flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3">
           <div>
@@ -63,8 +63,8 @@ export const PdfRepresentationModal: React.FC = () => {
         </div>
 
         {/* Documento estilo factura profesional propia de Tecnocontrol */}
-        <div className="flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-8">
-          <div className="mx-auto max-w-2xl rounded-lg border border-slate-200 bg-white p-6 sm:p-8 shadow-sm text-slate-900">
+        <div className="flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-8 print:overflow-visible print:bg-white print:p-0">
+          <div className="mx-auto max-w-2xl rounded-lg border border-slate-200 bg-white p-6 sm:p-8 shadow-sm text-slate-900 print:max-w-none print:rounded-none print:border-0 print:p-2 print:shadow-none">
             <div className="flex flex-col justify-between gap-4 border-b-2 border-[#0e4b85] pb-4 sm:flex-row">
               <div>
                 <img

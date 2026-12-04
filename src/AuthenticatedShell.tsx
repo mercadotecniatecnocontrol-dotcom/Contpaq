@@ -24,7 +24,7 @@ import { ConsumoPage } from './pages/ConsumoPage';
 import { AsistentePage } from './pages/AsistentePage';
 
 const AuthenticatedShell: React.FC = () => {
-  const { activeRoute, activeEmpresa, toastMessage } = useFiscal();
+  const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid } = useFiscal();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const renderPage = () => {
@@ -67,13 +67,17 @@ const AuthenticatedShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 print:min-h-0 print:bg-white">
       <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
 
-      <div className="flex min-h-screen flex-col lg:pl-64">
+      <div
+        className={`flex min-h-screen flex-col lg:pl-64 print:min-h-0 print:pl-0 ${
+          pdfCfdiUuid ? 'no-print' : ''
+        }`}
+      >
         <TopBar onOpenMobileMenu={() => setMobileMenuOpen(true)} />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
           <div key={`${activeRoute}-${activeEmpresa.id}`} className="animate-page-enter">
             {renderPage()}
           </div>

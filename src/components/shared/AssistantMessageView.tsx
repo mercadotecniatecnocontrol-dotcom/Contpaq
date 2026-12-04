@@ -32,7 +32,6 @@ interface AssistantMessageViewProps {
   onSaveIndicator?: (msg: AssistantMessage) => void;
 }
 
-// Renderiza **negritas** y `código` de forma segura sin dangerouslySetInnerHTML
 function renderInlineFormatting(line: string): React.ReactNode[] {
   const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return tokens.map((tok, i) => {
@@ -86,15 +85,13 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   return (
     <div className={`animate-msg-in flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`rounded-2xl shadow-xs ${
-          compact ? 'max-w-[94%] px-3 py-2.5 text-xs' : 'max-w-full sm:max-w-[88%] px-4 py-3.5 text-xs'
-        } ${
-          isUser
+        className={`rounded-2xl shadow-xs ${compact ? 'max-w-[94%] px-3 py-2.5 text-xs' : 'max-w-full sm:max-w-[88%] px-4 py-3.5 text-xs'
+          } ${isUser
             ? 'bg-blue-600 text-white'
             : message.offTopic
               ? 'border border-amber-200 bg-amber-50/60 text-slate-800'
               : 'border border-slate-200 bg-white text-slate-800'
-        }`}
+          }`}
       >
         {(message.attachmentNames && message.attachmentNames.length > 0
           ? message.attachmentNames
@@ -102,22 +99,21 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
             ? [message.attachmentName]
             : []
         ).length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {(message.attachmentNames && message.attachmentNames.length > 0
-              ? message.attachmentNames
-              : [message.attachmentName!]
-            ).map((name, idx) => (
-              <span
-                key={`${name}-${idx}`}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${
-                  isUser ? 'bg-white/15 text-white' : 'bg-blue-50 text-blue-700'
-                }`}
-              >
-                <Paperclip className="h-3 w-3 shrink-0" /> {name}
-              </span>
-            ))}
-          </div>
-        )}
+            <div className="mb-1.5 flex flex-wrap gap-1">
+              {(message.attachmentNames && message.attachmentNames.length > 0
+                ? message.attachmentNames
+                : [message.attachmentName!]
+              ).map((name, idx) => (
+                <span
+                  key={`${name}-${idx}`}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${isUser ? 'bg-white/15 text-white' : 'bg-blue-50 text-blue-700'
+                    }`}
+                >
+                  <Paperclip className="h-3 w-3 shrink-0" /> {name}
+                </span>
+              ))}
+            </div>
+          )}
 
         {message.offTopic && (
           <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100/80 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
