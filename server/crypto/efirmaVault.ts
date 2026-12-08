@@ -64,12 +64,8 @@ function getOrCreateMasterSecret(): Buffer {
   if (envKey && envKey.length >= 32) {
     return crypto.createHash('sha256').update(envKey).digest();
   }
-  try {
-    return readOrCreateKeyAt(EXTERNAL_KEY_DIR);
-  } catch {
-    // Entornos restringidos: usar directorio temporal fuera del repositorio git
-    return readOrCreateKeyAt(path.join(os.tmpdir(), 'tecnocontrol-fiscal'));
-  }
+  // Sin fallback silencioso a os.tmpdir() para evitar pérdida irreversible de llaves tras reinicio
+  return readOrCreateKeyAt(EXTERNAL_KEY_DIR);
 }
 
 function loadVaultStore(): Record<string, VaultEncryptedRecord> {
@@ -86,9 +82,36 @@ function saveVaultStore(store: Record<string, VaultEncryptedRecord>): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  const tmp = `${VAULT_FILE_PATH}.tmp`;
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  const tmp = `${VAULT_FILE_PATH}.${uniqueSuffix}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { encoding: 'utf-8', mode: 0o600 });
-  fs.renameSync(tmp, VAULT_FILE_PATH);
+  try {
+    fs.renameSync(tmp, VAULT_FILE_PATH);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+export function clearEfirmaVault(empresaIds?: string[]): void {
+  if (!fs.existsSync(VAULT_FILE_PATH)) return;
+  if (!empresaIds || empresaIds.length === 0) {
+    saveVaultStore({});
+    return;
+  }
+  const store = loadVaultStore();
+  let changed = false;
+  for (const id of empresaIds) {
+    if (store[id]) {
+      delete store[id];
+      changed = true;
+    }
+  }
+  if (changed) saveVaultStore(store);
 }
 
 function parseSatSerialNumber(rawHex: string): string {
@@ -104,24 +127,70 @@ function parseSatSerialNumber(rawHex: string): string {
 }
 
 /**
- * Extrae el RFC contenido en el certificado X.509 (Subject / x500UniqueIdentifier del SAT).
+ * Extrae todos los RFCs contenidos en el certificado X.509 (soportando Persona Moral con RFC de sociedad + representante legal, y caracteres Ñ/&).
  */
-function extractRfcFromCertificate(x509: X509Certificate): string | null {
-  const subject = x509.subject || '';
-  const rfcPattern = /\b([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})\b/i;
+function extractMatchingOrPrimaryRfc(x509: X509Certificate, expectedRfcNorm: string): string | null {
+  const candidates: string[] = [];
+  const collectFrom = (text: string) => {
+    const rx = /(?:^|[^A-ZÑ&0-9])([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})(?=$|[^A-ZÑ&0-9])/gi;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(text)) !== null) {
+      const rfc = m[1].toUpperCase();
+      if (!candidates.includes(rfc)) candidates.push(rfc);
+    }
+  };
 
-  const directMatch = subject.match(rfcPattern);
-  if (directMatch) return directMatch[1].toUpperCase();
-
-  // En algunos certificados del SAT el OID 2.5.4.45 viene en formato ASCII/UTF-8 dentro del DER
-  try {
-    const rawAscii = x509.raw.toString('latin1');
-    const rawMatch = rawAscii.match(rfcPattern);
-    if (rawMatch) return rawMatch[1].toUpperCase();
-  } catch {
-    // ignore
+  collectFrom(x509.subject || '');
+  if (candidates.length === 0) {
+    try {
+      collectFrom(x509.raw.toString('latin1'));
+    } catch {
+      // ignore
+    }
   }
-  return null;
+
+  if (candidates.length === 0) return null;
+  if (expectedRfcNorm && candidates.includes(expectedRfcNorm)) {
+    return expectedRfcNorm;
+  }
+  // Si la empresa esperada es Persona Moral (12 chars), priorizar el RFC de 12 caracteres del certificado
+  if (expectedRfcNorm.length === 12) {
+    const moral = candidates.find((c) => c.length === 12);
+    if (moral) return moral;
+  }
+  return candidates[0];
+}
+
+/**
+ * Inspecciona el OID 2.5.29.15 (KeyUsage) en el DER X.509 para distinguir un CSD del SAT (solo 0xC0 + OU=sucursal)
+ * frente a una e.firma FIEL del SAT (0xD8: DigitalSignature + NonRepudiation + DataEncipherment + KeyAgreement).
+ */
+function isSatCsdByDerAndSubject(x509: X509Certificate): boolean {
+  const subject = x509.subject || '';
+  const hasBranchOu = /(?:^|[\n\r,/])\s*OU\s*=/i.test(subject);
+  if (!hasBranchOu) return false;
+
+  try {
+    const raw = x509.raw;
+    const keyUsageOid = Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x0f]);
+    const idx = raw.indexOf(keyUsageOid);
+    if (idx >= 0) {
+      // Buscar el BIT STRING (0x03, len=0x02, unusedBits, flags) dentro de los siguientes 12 bytes
+      for (let pos = idx + keyUsageOid.length; pos < Math.min(raw.length - 3, idx + 18); pos++) {
+        if (raw[pos] === 0x03 && raw[pos + 1] === 0x02) {
+          const flags = raw[pos + 3];
+          const hasDataOrKeyAgreement = (flags & 0x18) !== 0; // bits 3 (dataEncipherment) o 4 (keyAgreement)
+          if (!hasDataOrKeyAgreement) {
+            return true;
+          }
+          break;
+        }
+      }
+    }
+  } catch {
+    // fallback a inspección de texto
+  }
+  return false;
 }
 
 /**
@@ -256,11 +325,12 @@ export function inspectAndValidateEfirma(params: {
 
   const subject = x509.subject || '';
 
-  // 2. Rechazar Certificados de Sello Digital (CSD) de facturación
+  // 2. Rechazar Certificados de Sello Digital (CSD) de facturación (por texto, nombre o extensión DER + OU de sucursal)
   if (
     /unidad de facturaci[oó]n|sello digital/i.test(subject) ||
     cerFileName.toLowerCase().includes('csd') ||
-    cerFileName.toLowerCase().includes('sello')
+    cerFileName.toLowerCase().includes('sello') ||
+    isSatCsdByDerAndSubject(x509)
   ) {
     return {
       ok: false,
@@ -310,8 +380,9 @@ export function inspectAndValidateEfirma(params: {
   const vigenciaHasta = dTo.toISOString().slice(0, 10);
   const numeroSerie = parseSatSerialNumber(x509.serialNumber || '');
 
-  // 4. Extraer y validar coincidencia estricta del RFC del certificado
-  const rfcCertificado = extractRfcFromCertificate(x509);
+  // 4. Extraer y validar coincidencia estricta del RFC del certificado (Persona Física o Persona Moral)
+  const expectedNorm = expectedRfc.trim().toUpperCase();
+  const rfcCertificado = extractMatchingOrPrimaryRfc(x509, expectedNorm);
   if (!rfcCertificado) {
     return {
       ok: false,
@@ -319,10 +390,10 @@ export function inspectAndValidateEfirma(params: {
         'El certificado X.509 no contiene un RFC válido en su titular (Subject). Verifica que sea una e.firma emitida por el SAT.',
     };
   }
-  if (rfcCertificado !== expectedRfc.trim().toUpperCase()) {
+  if (rfcCertificado !== expectedNorm) {
     return {
       ok: false,
-      error: `El RFC del certificado X.509 (${rfcCertificado}) no coincide con el RFC de la empresa activa (${expectedRfc.toUpperCase()}).`,
+      error: `El RFC del certificado X.509 (${rfcCertificado}) no coincide con el RFC de la empresa activa (${expectedNorm}).`,
     };
   }
 

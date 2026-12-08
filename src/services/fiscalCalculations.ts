@@ -1,7 +1,6 @@
 import type {
   Cfdi,
   CfdiPago,
-  CfdiRelacion,
   Empresa,
   FiscalDatabaseState,
   ImpuestoAjuste,
@@ -11,6 +10,68 @@ import type {
   ReglaFiltroPersonalizado,
 } from '../types/fiscal';
 import { getMesesForYear } from '../utils/format';
+
+export interface CfdiIvaRateBreakdown {
+  base16: number;
+  base8: number;
+  base0: number;
+  baseExento: number;
+  iva16: number;
+  iva8: number;
+}
+
+export function getCfdiIvaBreakdownMxn(c: Cfdi): CfdiIvaRateBreakdown {
+  const fx = c.moneda === 'MXN' ? 1 : c.tipo_cambio || 1;
+  const netBaseMxn = Number(((c.subtotal - c.descuento) * fx).toFixed(2));
+
+  const hasExplicit =
+    (c.base_iva_16 ?? 0) > 0 ||
+    (c.base_iva_8 ?? 0) > 0 ||
+    (c.base_iva_0 ?? 0) > 0 ||
+    (c.base_iva_exento ?? 0) > 0 ||
+    (c.iva_16 ?? 0) > 0 ||
+    (c.iva_8 ?? 0) > 0;
+
+  if (hasExplicit) {
+    return {
+      base16: Number((c.base_iva_16 ?? 0).toFixed(2)),
+      base8: Number((c.base_iva_8 ?? 0).toFixed(2)),
+      base0: Number((c.base_iva_0 ?? 0).toFixed(2)),
+      baseExento: Number((c.base_iva_exento ?? 0).toFixed(2)),
+      iva16: Number((c.iva_16 ?? 0).toFixed(2)),
+      iva8: Number((c.iva_8 ?? 0).toFixed(2)),
+    };
+  }
+
+  if (c.tipo === 'P' || c.tipo === 'N' || c.tipo === 'T') {
+    return { base16: 0, base8: 0, base0: 0, baseExento: 0, iva16: 0, iva8: 0 };
+  }
+
+  if (c.iva_trasladado > 0 && netBaseMxn > 0) {
+    const effRate = c.iva_trasladado / netBaseMxn;
+    if (effRate < 0.12) {
+      const b8 = Number(Math.min(netBaseMxn, c.iva_trasladado / 0.08).toFixed(2));
+      const rem0 = Math.max(0, Number((netBaseMxn - b8).toFixed(2)));
+      return { base16: 0, base8: b8, base0: rem0, baseExento: 0, iva16: 0, iva8: c.iva_trasladado };
+    }
+    const b16 = Number(Math.min(netBaseMxn, c.iva_trasladado / 0.16).toFixed(2));
+    const rem = Math.max(0, Number((netBaseMxn - b16).toFixed(2)));
+    return {
+      base16: b16,
+      base8: 0,
+      base0: rem > 1 ? rem : 0,
+      baseExento: 0,
+      iva16: c.iva_trasladado,
+      iva8: 0,
+    };
+  }
+
+  // Sin IVA trasladado en CFDI de Ingreso/Egreso: exportación / moneda extranjera => tasa 0%, resto => tasa 0% o exento
+  if (c.moneda !== 'MXN' || c.exportacion === '02') {
+    return { base16: 0, base8: 0, base0: netBaseMxn, baseExento: 0, iva16: 0, iva8: 0 };
+  }
+  return { base16: 0, base8: 0, base0: netBaseMxn, baseExento: 0, iva16: 0, iva8: 0 };
+}
 
 export interface ResumenMensualRow {
   periodo: string; // YYYY-MM
@@ -33,9 +94,17 @@ export interface IvaDetalleRow {
   tipoFlujo: 'trasladado' | 'acreditable';
   fecha_fiscal: string;
   fecha_emision: string;
+  fecha_pago: string;
   base: number;
+  base16: number;
+  base8: number;
+  base0: number;
+  baseExento: number;
   iva: number;
+  iva16: number;
+  iva8: number;
   iva_retenido: number;
+  isr_retenido: number;
   proporcion: number;
   uuid_rep?: string;
   activo: boolean;
@@ -49,7 +118,16 @@ export interface IsrDetalleRow {
   categoria: 'ingreso' | 'deduccion';
   fecha_fiscal: string;
   fecha_emision: string;
+  fecha_pago: string;
   monto: number;
+  base16: number;
+  base8: number;
+  base0: number;
+  baseExento: number;
+  iva_retenido: number;
+  isr_retenido: number;
+  proporcion: number;
+  uuid_rep?: string;
   activo: boolean;
   excluido_automatico: boolean;
   motivo_exclusion?: string;
@@ -229,6 +307,19 @@ export const PREDEFINED_INDICADORES: IndicadorDefinicion[] = [
     es_predefinido: true,
     severidad: 'media',
   },
+  {
+    id: 'ind-14',
+    empresa_id: 'global',
+    codigo: 'NO_DESVIRTUADOS_49_BIS',
+    nombre: "CFDI's relacionados con No Desvirtuados (49 Bis)",
+    descripcion:
+      'Proveedor recibido sujeto a restricción/cancelación de CSD no desvirtuada conforme al Art. 49 Bis del CFF.',
+    grupo: 'Riesgo fiscal (69-B)',
+    aplica_emitidos: false,
+    aplica_recibidos: true,
+    es_predefinido: true,
+    severidad: 'alta',
+  },
 ];
 
 function getCompanyPortalCfdis(state: FiscalDatabaseState, empresaId: string): Cfdi[] {
@@ -276,7 +367,9 @@ export function getIvaFlujoPeriodo(
   for (const c of cfdis) {
     if (c.estatus_sat !== 'vigente') continue;
     if (c.tipo !== 'I' && c.tipo !== 'E') continue;
-    if (c.iva_trasladado <= 0 && c.iva_retenido <= 0) continue;
+    const rateBrk = getCfdiIvaBreakdownMxn(c);
+    const hasZeroOrExemptBase = rateBrk.base0 > 0 || rateBrk.baseExento > 0;
+    if (c.iva_trasladado <= 0 && c.iva_retenido <= 0 && !hasZeroOrExemptBase) continue;
 
     const sign = c.tipo === 'E' ? -1 : 1;
     const baseMxn = Number(((c.subtotal - c.descuento) * (c.moneda === 'MXN' ? 1 : c.tipo_cambio)).toFixed(2));
@@ -292,9 +385,17 @@ export function getIvaFlujoPeriodo(
         tipoFlujo,
         fecha_fiscal: c.fecha_fiscal,
         fecha_emision: c.fecha_emision,
+        fecha_pago: c.fecha_fiscal,
         base: baseMxn * sign,
+        base16: Number((rateBrk.base16 * sign).toFixed(2)),
+        base8: Number((rateBrk.base8 * sign).toFixed(2)),
+        base0: Number((rateBrk.base0 * sign).toFixed(2)),
+        baseExento: Number((rateBrk.baseExento * sign).toFixed(2)),
         iva: Number((c.iva_trasladado * sign).toFixed(2)),
+        iva16: Number((rateBrk.iva16 * sign).toFixed(2)),
+        iva8: Number((rateBrk.iva8 * sign).toFixed(2)),
         iva_retenido: Number((c.iva_retenido * sign).toFixed(2)),
+        isr_retenido: Number((c.isr_retenido * sign).toFixed(2)),
         proporcion: 1,
         activo: aj ? aj.incluido : true,
         motivo_exclusion: aj && !aj.incluido ? aj.motivo : undefined,
@@ -317,9 +418,17 @@ export function getIvaFlujoPeriodo(
           tipoFlujo,
           fecha_fiscal: p.fecha_pago,
           fecha_emision: c.fecha_emision,
+          fecha_pago: p.fecha_pago,
           base: Number((baseMxn * ratio * sign).toFixed(2)),
+          base16: Number((rateBrk.base16 * ratio * sign).toFixed(2)),
+          base8: Number((rateBrk.base8 * ratio * sign).toFixed(2)),
+          base0: Number((rateBrk.base0 * ratio * sign).toFixed(2)),
+          baseExento: Number((rateBrk.baseExento * ratio * sign).toFixed(2)),
           iva: Number((c.iva_trasladado * ratio * sign).toFixed(2)),
+          iva16: Number((rateBrk.iva16 * ratio * sign).toFixed(2)),
+          iva8: Number((rateBrk.iva8 * ratio * sign).toFixed(2)),
           iva_retenido: Number((c.iva_retenido * ratio * sign).toFixed(2)),
+          isr_retenido: Number((c.isr_retenido * ratio * sign).toFixed(2)),
           proporcion: ratio,
           uuid_rep: p.uuid_pago,
           activo: aj ? aj.incluido : true,
@@ -382,6 +491,7 @@ export function getIsrPeriodo(
   for (const c of cfdis) {
     if (c.tipo !== 'I' && c.tipo !== 'E') continue;
     const sign = c.tipo === 'E' ? -1 : 1;
+    const rateBrk = getCfdiIvaBreakdownMxn(c);
     const subtotalMxn = Number(
       ((c.subtotal - c.descuento) * (c.moneda === 'MXN' ? 1 : c.tipo_cambio)).toFixed(2),
     );
@@ -397,7 +507,15 @@ export function getIsrPeriodo(
           categoria: 'ingreso',
           fecha_fiscal: c.fecha_fiscal,
           fecha_emision: c.fecha_emision,
+          fecha_pago: c.fecha_fiscal,
           monto: subtotalMxn * sign,
+          base16: Number((rateBrk.base16 * sign).toFixed(2)),
+          base8: Number((rateBrk.base8 * sign).toFixed(2)),
+          base0: Number((rateBrk.base0 * sign).toFixed(2)),
+          baseExento: Number((rateBrk.baseExento * sign).toFixed(2)),
+          iva_retenido: Number((c.iva_retenido * sign).toFixed(2)),
+          isr_retenido: Number((c.isr_retenido * sign).toFixed(2)),
+          proporcion: 1,
           activo: aj ? aj.incluido : true,
           excluido_automatico: false,
           motivo_exclusion: aj && !aj.incluido ? aj.motivo : undefined,
@@ -418,7 +536,16 @@ export function getIsrPeriodo(
             categoria: 'ingreso',
             fecha_fiscal: p.fecha_pago,
             fecha_emision: c.fecha_emision,
+            fecha_pago: p.fecha_pago,
             monto: Number((subtotalMxn * ratio * sign).toFixed(2)),
+            base16: Number((rateBrk.base16 * ratio * sign).toFixed(2)),
+            base8: Number((rateBrk.base8 * ratio * sign).toFixed(2)),
+            base0: Number((rateBrk.base0 * ratio * sign).toFixed(2)),
+            baseExento: Number((rateBrk.baseExento * ratio * sign).toFixed(2)),
+            iva_retenido: Number((c.iva_retenido * ratio * sign).toFixed(2)),
+            isr_retenido: Number((c.isr_retenido * ratio * sign).toFixed(2)),
+            proporcion: ratio,
+            uuid_rep: p.uuid_pago,
             activo: aj ? aj.incluido : true,
             excluido_automatico: false,
             motivo_exclusion: aj && !aj.incluido ? aj.motivo : undefined,
@@ -430,6 +557,7 @@ export function getIsrPeriodo(
       let inPeriod = false;
       let ratio = 1;
       let fechaFiscal = c.fecha_fiscal;
+      let uuidRep: string | undefined;
 
       if (c.metodo_pago === 'PUE' && c.fecha_fiscal.startsWith(periodo)) {
         inPeriod = true;
@@ -441,6 +569,7 @@ export function getIsrPeriodo(
           inPeriod = true;
           ratio = c.total > 0 ? Math.min(1, pagoP.importe_pagado / c.total) : 0;
           fechaFiscal = pagoP.fecha_pago;
+          uuidRep = pagoP.uuid_pago;
         }
       }
 
@@ -466,7 +595,16 @@ export function getIsrPeriodo(
         categoria: 'deduccion',
         fecha_fiscal: fechaFiscal,
         fecha_emision: c.fecha_emision,
+        fecha_pago: fechaFiscal,
         monto: Number((subtotalMxn * ratio * sign).toFixed(2)),
+        base16: Number((rateBrk.base16 * ratio * sign).toFixed(2)),
+        base8: Number((rateBrk.base8 * ratio * sign).toFixed(2)),
+        base0: Number((rateBrk.base0 * ratio * sign).toFixed(2)),
+        baseExento: Number((rateBrk.baseExento * ratio * sign).toFixed(2)),
+        iva_retenido: Number((c.iva_retenido * ratio * sign).toFixed(2)),
+        isr_retenido: Number((c.isr_retenido * ratio * sign).toFixed(2)),
+        proporcion: ratio,
+        uuid_rep: uuidRep,
         activo,
         excluido_automatico: excluidoAuto,
         motivo_exclusion: !activo ? (aj?.motivo || autoReason) : undefined,
@@ -868,6 +1006,20 @@ export function evaluateIndicadores(
         }
         break;
       }
+
+      case 'NO_DESVIRTUADOS_49_BIS': {
+        for (const c of cfdis) {
+          if (c.direccion !== 'R') continue;
+          const entry = efosMap.get(c.rfc_emisor.toUpperCase());
+          if (
+            entry &&
+            (entry.supuesto === '49-Bis' || entry.situacion === 'No Desvirtuado (49 Bis)')
+          ) {
+            matched.add(c.uuid);
+          }
+        }
+        break;
+      }
     }
 
     return matched;
@@ -987,30 +1139,12 @@ export function getCedulaIvaPeriodo(
   const trasIngresos = trasActivos.filter((r) => r.cfdi.tipo === 'I');
   const trasEgresos = trasActivos.filter((r) => r.cfdi.tipo === 'E');
 
-  const actos16 = Number(
-    trasIngresos
-      .filter((r) => r.base === 0 || Math.abs(r.iva / r.base) >= 0.12)
-      .reduce((s, r) => s + r.base, 0)
-      .toFixed(2),
-  );
-  const actos8 = Number(
-    trasIngresos
-      .filter((r) => r.base > 0 && Math.abs(r.iva / r.base) < 0.12)
-      .reduce((s, r) => s + r.base, 0)
-      .toFixed(2),
-  );
-  const ivaCobrado16 = Number(
-    trasIngresos
-      .filter((r) => r.base === 0 || Math.abs(r.iva / r.base) >= 0.12)
-      .reduce((s, r) => s + r.iva, 0)
-      .toFixed(2),
-  );
-  const ivaCobrado8 = Number(
-    trasIngresos
-      .filter((r) => r.base > 0 && Math.abs(r.iva / r.base) < 0.12)
-      .reduce((s, r) => s + r.iva, 0)
-      .toFixed(2),
-  );
+  const actos16 = Number(trasIngresos.reduce((s, r) => s + r.base16, 0).toFixed(2));
+  const actos8 = Number(trasIngresos.reduce((s, r) => s + r.base8, 0).toFixed(2));
+  const actos0Flow = Number(trasIngresos.reduce((s, r) => s + r.base0, 0).toFixed(2));
+  const actosExentosFlow = Number(trasIngresos.reduce((s, r) => s + r.baseExento, 0).toFixed(2));
+  const ivaCobrado16 = Number(trasIngresos.reduce((s, r) => s + r.iva16, 0).toFixed(2));
+  const ivaCobrado8 = Number(trasIngresos.reduce((s, r) => s + r.iva8, 0).toFixed(2));
   const ivaCobradoTotal = Number((ivaCobrado16 + ivaCobrado8).toFixed(2));
   const ivaDevoluciones = Number(
     Math.abs(trasEgresos.reduce((s, r) => s + r.iva, 0)).toFixed(2),
@@ -1024,30 +1158,14 @@ export function getCedulaIvaPeriodo(
   const acredGastos = acredActivos.filter((r) => r.cfdi.tipo === 'I');
   const acredEgresos = acredActivos.filter((r) => r.cfdi.tipo === 'E');
 
-  const actosPagados16 = Number(
-    acredGastos
-      .filter((r) => r.base === 0 || Math.abs(r.iva / r.base) >= 0.12)
-      .reduce((s, r) => s + r.base, 0)
-      .toFixed(2),
+  const actosPagados16 = Number(acredGastos.reduce((s, r) => s + r.base16, 0).toFixed(2));
+  const actosPagados8 = Number(acredGastos.reduce((s, r) => s + r.base8, 0).toFixed(2));
+  const actosPagados0Flow = Number(acredGastos.reduce((s, r) => s + r.base0, 0).toFixed(2));
+  const actosPagadosExentosFlow = Number(
+    acredGastos.reduce((s, r) => s + r.baseExento, 0).toFixed(2),
   );
-  const actosPagados8 = Number(
-    acredGastos
-      .filter((r) => r.base > 0 && Math.abs(r.iva / r.base) < 0.12)
-      .reduce((s, r) => s + r.base, 0)
-      .toFixed(2),
-  );
-  const ivaPagado16 = Number(
-    acredGastos
-      .filter((r) => r.base === 0 || Math.abs(r.iva / r.base) >= 0.12)
-      .reduce((s, r) => s + r.iva, 0)
-      .toFixed(2),
-  );
-  const ivaPagado8 = Number(
-    acredGastos
-      .filter((r) => r.base > 0 && Math.abs(r.iva / r.base) < 0.12)
-      .reduce((s, r) => s + r.iva, 0)
-      .toFixed(2),
-  );
+  const ivaPagado16 = Number(acredGastos.reduce((s, r) => s + r.iva16, 0).toFixed(2));
+  const ivaPagado8 = Number(acredGastos.reduce((s, r) => s + r.iva8, 0).toFixed(2));
   const ivaPagadoTotal = Number((ivaPagado16 + ivaPagado8).toFixed(2));
   const ivaDevolucionesCompras = Number(
     Math.abs(acredEgresos.reduce((s, r) => s + r.iva, 0)).toFixed(2),
@@ -1066,8 +1184,8 @@ export function getCedulaIvaPeriodo(
     trasladado: {
       actos16,
       actos8,
-      actos0: Number(actos0Emitidos.toFixed(2)),
-      actosExentos: 0,
+      actos0: actos0Flow > 0 ? actos0Flow : Number(actos0Emitidos.toFixed(2)),
+      actosExentos: actosExentosFlow,
       actosNoObjeto: 0,
       ivaCobrado16,
       ivaCobrado8,
@@ -1079,8 +1197,8 @@ export function getCedulaIvaPeriodo(
     acreditable: {
       actosPagados16,
       actosPagados8,
-      actosPagados0: Number(actos0Recibidos.toFixed(2)),
-      actosPagadosExentos: 0,
+      actosPagados0: actosPagados0Flow > 0 ? actosPagados0Flow : Number(actos0Recibidos.toFixed(2)),
+      actosPagadosExentos: actosPagadosExentosFlow,
       actosPagadosNoObjeto: 0,
       ivaPagado16,
       ivaPagado8,
@@ -1795,7 +1913,7 @@ export interface CfdiRowTaxMeta {
 
 export function getCfdiRowTaxAndAlerts(
   state: FiscalDatabaseState,
-  empresa: Empresa,
+  _empresa: Empresa,
   cfdi: Cfdi,
 ): CfdiRowTaxMeta {
   const validaciones: Array<{ label: string; variant: 'warning' | 'danger' | 'info' }> = [];
@@ -1911,4 +2029,359 @@ export function getCfdiRowTaxAndAlerts(
     validaciones,
     asociadosCount,
   };
+}
+
+// =========================================================================
+// SALDO VIVO POR CFDI (PUE / PPD + EGRESOS RELACIONADOS)
+// =========================================================================
+export function getCfdiPaidAndBalanceMxn(
+  cfdi: Cfdi,
+  pagos: CfdiPago[],
+  cfdiByUuid?: Map<string, Cfdi>,
+): {
+  pagadoMxn: number;
+  saldoMxn: number;
+  estadoPago: 'pagado' | 'parcial' | 'pendiente' | 'na';
+  repCount: number;
+} {
+  if (cfdi.estatus_sat === 'cancelado' || cfdi.tipo !== 'I') {
+    return { pagadoMxn: 0, saldoMxn: 0, estadoPago: 'na', repCount: 0 };
+  }
+  if (cfdi.metodo_pago === 'PUE') {
+    return {
+      pagadoMxn: cfdi.total_mxn,
+      saldoMxn: 0,
+      estadoPago: 'pagado',
+      repCount: 0,
+    };
+  }
+  const applied = pagos.filter((p) => {
+    if (p.uuid_documento !== cfdi.uuid) return false;
+    if (!cfdiByUuid) return true;
+    const rep = cfdiByUuid.get(p.uuid_pago);
+    return !rep || rep.estatus_sat !== 'cancelado';
+  });
+  const fx = cfdi.moneda === 'MXN' ? 1 : cfdi.tipo_cambio || 1;
+  const rawPaid = applied.reduce((s, p) => s + p.importe_pagado, 0);
+  // Nota: importe_pagado en mockSeed está en moneda del documento o MXN según origen
+  const paidMxn = Number(
+    Math.min(cfdi.total_mxn, cfdi.moneda === 'MXN' ? rawPaid : rawPaid > cfdi.total * 1.1 ? rawPaid : rawPaid * fx).toFixed(2),
+  );
+  const saldoMxn = Math.max(0, Number((cfdi.total_mxn - paidMxn).toFixed(2)));
+  const estadoPago =
+    saldoMxn <= 0.5 ? 'pagado' : paidMxn > 0 ? 'parcial' : 'pendiente';
+  return {
+    pagadoMxn: paidMxn,
+    saldoMxn,
+    estadoPago,
+    repCount: applied.length,
+  };
+}
+
+// =========================================================================
+// DESGLOSE POR TIPO DE DOCUMENTO Y MATRICES ANUALES (IVA / ISR / DASHBOARD)
+// =========================================================================
+export interface DesgloseTipoDocRow {
+  tipoDocumento: string;
+  count: number;
+  base16: number;
+  base8: number;
+  base0: number;
+  baseExento: number;
+  totalBase: number;
+  ivaMonto: number;
+  retIva: number;
+  retIsr: number;
+}
+
+export function getDesglosePorTipoDocumentoIva(rows: IvaDetalleRow[]): DesgloseTipoDocRow[] {
+  const active = rows.filter((r) => r.activo);
+  const buckets = new Map<string, DesgloseTipoDocRow>();
+
+  for (const r of active) {
+    const key =
+      r.cfdi.tipo === 'E'
+        ? 'Nota de crédito (Egreso)'
+        : r.uuid_rep
+          ? 'Complemento de Pago (REP sobre PPD)'
+          : 'Factura de Ingreso (PUE)';
+    const cur = buckets.get(key) || {
+      tipoDocumento: key,
+      count: 0,
+      base16: 0,
+      base8: 0,
+      base0: 0,
+      baseExento: 0,
+      totalBase: 0,
+      ivaMonto: 0,
+      retIva: 0,
+      retIsr: 0,
+    };
+    cur.count += 1;
+    cur.base16 = Number((cur.base16 + r.base16).toFixed(2));
+    cur.base8 = Number((cur.base8 + r.base8).toFixed(2));
+    cur.base0 = Number((cur.base0 + r.base0).toFixed(2));
+    cur.baseExento = Number((cur.baseExento + r.baseExento).toFixed(2));
+    cur.totalBase = Number((cur.totalBase + r.base).toFixed(2));
+    cur.ivaMonto = Number((cur.ivaMonto + r.iva).toFixed(2));
+    cur.retIva = Number((cur.retIva + r.iva_retenido).toFixed(2));
+    cur.retIsr = Number((cur.retIsr + r.isr_retenido).toFixed(2));
+    buckets.set(key, cur);
+  }
+  return Array.from(buckets.values());
+}
+
+export function getDesglosePorTipoDocumentoIsr(rows: IsrDetalleRow[]): DesgloseTipoDocRow[] {
+  const active = rows.filter((r) => r.activo);
+  const buckets = new Map<string, DesgloseTipoDocRow>();
+
+  for (const r of active) {
+    const key =
+      r.cfdi.tipo === 'E'
+        ? 'Nota de crédito (Egreso)'
+        : r.uuid_rep
+          ? 'Complemento de Pago (REP sobre PPD)'
+          : 'Comprobante PUE';
+    const cur = buckets.get(key) || {
+      tipoDocumento: key,
+      count: 0,
+      base16: 0,
+      base8: 0,
+      base0: 0,
+      baseExento: 0,
+      totalBase: 0,
+      ivaMonto: 0,
+      retIva: 0,
+      retIsr: 0,
+    };
+    cur.count += 1;
+    cur.base16 = Number((cur.base16 + r.base16).toFixed(2));
+    cur.base8 = Number((cur.base8 + r.base8).toFixed(2));
+    cur.base0 = Number((cur.base0 + r.base0).toFixed(2));
+    cur.baseExento = Number((cur.baseExento + r.baseExento).toFixed(2));
+    cur.totalBase = Number((cur.totalBase + r.monto).toFixed(2));
+    cur.retIva = Number((cur.retIva + r.iva_retenido).toFixed(2));
+    cur.retIsr = Number((cur.retIsr + r.isr_retenido).toFixed(2));
+    buckets.set(key, cur);
+  }
+  return Array.from(buckets.values());
+}
+
+export interface MatrizAnualIvaSideRow {
+  periodo: string;
+  mesLargo: string;
+  conteoCfdis: number;
+  base16: number;
+  base8: number;
+  base0: number;
+  baseExento: number;
+  iva16: number;
+  iva8: number;
+  ivaTotal: number;
+  retenciones: number;
+}
+
+export interface MatrizAnualIvaDeterminacionRow {
+  periodo: string;
+  mesLargo: string;
+  ivaTrasladado: number;
+  ivaAcreditable: number;
+  ivaRetenido: number;
+  ivaACargo: number;
+  ivaAFavor: number;
+}
+
+export function getMatrizAnualIva(
+  state: FiscalDatabaseState,
+  empresaId: string,
+  year: string,
+): {
+  trasladado: MatrizAnualIvaSideRow[];
+  trasladadoTotales: MatrizAnualIvaSideRow;
+  acreditable: MatrizAnualIvaSideRow[];
+  acreditableTotales: MatrizAnualIvaSideRow;
+  determinacion: MatrizAnualIvaDeterminacionRow[];
+  determinacionTotales: MatrizAnualIvaDeterminacionRow;
+} {
+  const meses = getMesesForYear(year);
+  const trasladado: MatrizAnualIvaSideRow[] = [];
+  const acreditable: MatrizAnualIvaSideRow[] = [];
+  const determinacion: MatrizAnualIvaDeterminacionRow[] = [];
+
+  const sumSide = (periodo: string, mesLargo: string, list: IvaDetalleRow[]): MatrizAnualIvaSideRow => {
+    const act = list.filter((r) => r.activo);
+    return {
+      periodo,
+      mesLargo,
+      conteoCfdis: act.length,
+      base16: Number(act.reduce((s, r) => s + r.base16, 0).toFixed(2)),
+      base8: Number(act.reduce((s, r) => s + r.base8, 0).toFixed(2)),
+      base0: Number(act.reduce((s, r) => s + r.base0, 0).toFixed(2)),
+      baseExento: Number(act.reduce((s, r) => s + r.baseExento, 0).toFixed(2)),
+      iva16: Number(act.reduce((s, r) => s + r.iva16, 0).toFixed(2)),
+      iva8: Number(act.reduce((s, r) => s + r.iva8, 0).toFixed(2)),
+      ivaTotal: Number(act.reduce((s, r) => s + r.iva, 0).toFixed(2)),
+      retenciones: Number(act.reduce((s, r) => s + r.iva_retenido, 0).toFixed(2)),
+    };
+  };
+
+  for (const m of meses) {
+    const flujo = getIvaFlujoPeriodo(state, empresaId, m.key);
+    trasladado.push(sumSide(m.key, m.largo, flujo.trasladadoRows));
+    acreditable.push(sumSide(m.key, m.largo, flujo.acreditableRows));
+    determinacion.push({
+      periodo: m.key,
+      mesLargo: m.largo,
+      ivaTrasladado: flujo.ivaTrasladado,
+      ivaAcreditable: flujo.ivaAcreditable,
+      ivaRetenido: flujo.ivaRetenido,
+      ivaACargo: flujo.ivaACargo > 0 ? flujo.ivaACargo : 0,
+      ivaAFavor: flujo.ivaACargo < 0 ? Math.abs(flujo.ivaACargo) : 0,
+    });
+  }
+
+  const reduceSideTotal = (arr: MatrizAnualIvaSideRow[]): MatrizAnualIvaSideRow => ({
+    periodo: 'TOTAL',
+    mesLargo: 'Totales',
+    conteoCfdis: arr.reduce((s, r) => s + r.conteoCfdis, 0),
+    base16: Number(arr.reduce((s, r) => s + r.base16, 0).toFixed(2)),
+    base8: Number(arr.reduce((s, r) => s + r.base8, 0).toFixed(2)),
+    base0: Number(arr.reduce((s, r) => s + r.base0, 0).toFixed(2)),
+    baseExento: Number(arr.reduce((s, r) => s + r.baseExento, 0).toFixed(2)),
+    iva16: Number(arr.reduce((s, r) => s + r.iva16, 0).toFixed(2)),
+    iva8: Number(arr.reduce((s, r) => s + r.iva8, 0).toFixed(2)),
+    ivaTotal: Number(arr.reduce((s, r) => s + r.ivaTotal, 0).toFixed(2)),
+    retenciones: Number(arr.reduce((s, r) => s + r.retenciones, 0).toFixed(2)),
+  });
+
+  const determinacionTotales: MatrizAnualIvaDeterminacionRow = {
+    periodo: 'TOTAL',
+    mesLargo: 'Totales',
+    ivaTrasladado: Number(determinacion.reduce((s, r) => s + r.ivaTrasladado, 0).toFixed(2)),
+    ivaAcreditable: Number(determinacion.reduce((s, r) => s + r.ivaAcreditable, 0).toFixed(2)),
+    ivaRetenido: Number(determinacion.reduce((s, r) => s + r.ivaRetenido, 0).toFixed(2)),
+    ivaACargo: Number(determinacion.reduce((s, r) => s + r.ivaACargo, 0).toFixed(2)),
+    ivaAFavor: Number(determinacion.reduce((s, r) => s + r.ivaAFavor, 0).toFixed(2)),
+  };
+
+  return {
+    trasladado,
+    trasladadoTotales: reduceSideTotal(trasladado),
+    acreditable,
+    acreditableTotales: reduceSideTotal(acreditable),
+    determinacion,
+    determinacionTotales,
+  };
+}
+
+export interface MatrizAnualIsrRow {
+  periodo: string;
+  mesLargo: string;
+  ingresosNominales: number;
+  ingresosCobrados: number;
+  deduccionesCompras: number;
+  deduccionesNomina: number;
+  totalDeducciones: number;
+  retencionesEnterar: number;
+  baseUtilidadFlujo: number;
+}
+
+export function getMatrizAnualIsr(
+  state: FiscalDatabaseState,
+  empresaId: string,
+  year: string,
+): { rows: MatrizAnualIsrRow[]; totales: MatrizAnualIsrRow } {
+  const meses = getMesesForYear(year);
+  const rows: MatrizAnualIsrRow[] = meses.map((m) => {
+    const ced = getCedulaIsrPeriodo(state, empresaId, m.key);
+    const utilidad = Number(
+      (
+        ced.ingresosNominales.ingresosCobradosFlujo.periodo -
+        ced.deduccionesAutorizadas.totalDeducciones.periodo
+      ).toFixed(2),
+    );
+    return {
+      periodo: m.key,
+      mesLargo: m.largo,
+      ingresosNominales: ced.ingresosNominales.ingresosNetos.periodo,
+      ingresosCobrados: ced.ingresosNominales.ingresosCobradosFlujo.periodo,
+      deduccionesCompras: Number(
+        (
+          ced.deduccionesAutorizadas.gastos.periodo -
+          ced.deduccionesAutorizadas.devolucionesDescuentos.periodo
+        ).toFixed(2),
+      ),
+      deduccionesNomina: ced.deduccionesAutorizadas.sueldosSalarios.periodo,
+      totalDeducciones: ced.deduccionesAutorizadas.totalDeducciones.periodo,
+      retencionesEnterar: ced.retencionesPorEnterar.totalRetenciones,
+      baseUtilidadFlujo: utilidad,
+    };
+  });
+
+  const totales: MatrizAnualIsrRow = {
+    periodo: 'TOTAL',
+    mesLargo: 'Total anual',
+    ingresosNominales: Number(rows.reduce((s, r) => s + r.ingresosNominales, 0).toFixed(2)),
+    ingresosCobrados: Number(rows.reduce((s, r) => s + r.ingresosCobrados, 0).toFixed(2)),
+    deduccionesCompras: Number(rows.reduce((s, r) => s + r.deduccionesCompras, 0).toFixed(2)),
+    deduccionesNomina: Number(rows.reduce((s, r) => s + r.deduccionesNomina, 0).toFixed(2)),
+    totalDeducciones: Number(rows.reduce((s, r) => s + r.totalDeducciones, 0).toFixed(2)),
+    retencionesEnterar: Number(rows.reduce((s, r) => s + r.retencionesEnterar, 0).toFixed(2)),
+    baseUtilidadFlujo: Number(rows.reduce((s, r) => s + r.baseUtilidadFlujo, 0).toFixed(2)),
+  };
+
+  return { rows, totales };
+}
+
+export interface DesgloseAnualIngresosNominalesRow {
+  periodo: string;
+  mesLargo: string;
+  vigentes: number;
+  cancelados: number;
+  ingresos: number;
+  descuentos: number;
+  ingresosNetos: number;
+}
+
+export function getDesgloseAnualIngresosNominales(
+  state: FiscalDatabaseState,
+  empresaId: string,
+  year: string,
+): {
+  rows: DesgloseAnualIngresosNominalesRow[];
+  totales: DesgloseAnualIngresosNominalesRow;
+} {
+  const cfdis = getCompanyPortalCfdis(state, empresaId).filter(
+    (c) => c.direccion === 'E' && (c.tipo === 'I' || c.tipo === 'E') && c.fecha_fiscal.startsWith(year),
+  );
+  const resumen = getResumenMensual(state, empresaId, year);
+  const meses = getMesesForYear(year);
+
+  const rows: DesgloseAnualIngresosNominalesRow[] = meses.map((m, idx) => {
+    const r = resumen[idx];
+    const inMonth = cfdis.filter((c) => c.fecha_fiscal.startsWith(m.key));
+    const vigentes = inMonth.filter((c) => c.tipo === 'I' && c.estatus_sat === 'vigente').length;
+    const cancelados = inMonth.filter((c) => c.tipo === 'I' && c.estatus_sat === 'cancelado').length;
+    return {
+      periodo: m.key,
+      mesLargo: m.largo,
+      vigentes,
+      cancelados,
+      ingresos: r ? r.ingresos : 0,
+      descuentos: r ? r.descuentos : 0,
+      ingresosNetos: r ? r.ingresosNetos : 0,
+    };
+  });
+
+  const totales: DesgloseAnualIngresosNominalesRow = {
+    periodo: 'TOTAL',
+    mesLargo: 'Total anual',
+    vigentes: rows.reduce((s, r) => s + r.vigentes, 0),
+    cancelados: rows.reduce((s, r) => s + r.cancelados, 0),
+    ingresos: Number(rows.reduce((s, r) => s + r.ingresos, 0).toFixed(2)),
+    descuentos: Number(rows.reduce((s, r) => s + r.descuentos, 0).toFixed(2)),
+    ingresosNetos: Number(rows.reduce((s, r) => s + r.ingresosNetos, 0).toFixed(2)),
+  };
+
+  return { rows, totales };
 }

@@ -1006,7 +1006,7 @@ export function detectPageExplanationIntent(
   const hashMatch = rawPrompt.match(/#fiscal\/([a-z]+)/i);
   if (hashMatch) {
     const candidate = hashMatch[1].toLowerCase() as FiscalRoute;
-    if (PAGE_GUIDE_CATALOG[candidate]) {
+    if (Object.prototype.hasOwnProperty.call(PAGE_GUIDE_CATALOG, candidate)) {
       return candidate;
     }
   }
@@ -1166,7 +1166,9 @@ export function buildPageExplanationMessage(
   saludoNombre: string,
   periodo = '2026-10',
 ): Omit<AssistantMessage, 'id' | 'sender' | 'timestamp'> {
-  const guide = PAGE_GUIDE_CATALOG[targetRoute] || PAGE_GUIDE_CATALOG.dashboard;
+  const guide = Object.prototype.hasOwnProperty.call(PAGE_GUIDE_CATALOG, targetRoute)
+    ? PAGE_GUIDE_CATALOG[targetRoute]
+    : PAGE_GUIDE_CATALOG.dashboard;
   const liveSnapshot = buildLiveRouteSnapshot(targetRoute, state, empresa, ocultarMontos, periodo);
 
   const seccionesList = guide.seccionesYElementos
@@ -1187,7 +1189,9 @@ export function buildPageExplanationMessage(
         'Vista explicada en este resumen.',
       ],
       ...guide.rutasRelacionadas.map((r) => {
-        const relGuide = PAGE_GUIDE_CATALOG[r.route];
+        const relGuide = Object.prototype.hasOwnProperty.call(PAGE_GUIDE_CATALOG, r.route)
+          ? PAGE_GUIDE_CATALOG[r.route]
+          : undefined;
         return [
           r.nombre,
           relGuide ? relGuide.ubicacionMenu.replace(/^Menú lateral →\s*/i, '') : r.nombre,

@@ -37,6 +37,22 @@ export const EfirmaPage: React.FC = () => {
     .filter((b) => b.empresa_id === activeEmpresa.id && b.modulo.includes('e.firma'))
     .slice(0, 5);
 
+  const closeUploadModal = () => {
+    setCerFile(null);
+    setKeyFile(null);
+    setPassword('');
+    setErrorMsg('');
+    setModalOpen(false);
+  };
+
+  const openUploadModal = () => {
+    setCerFile(null);
+    setKeyFile(null);
+    setPassword('');
+    setErrorMsg('');
+    setModalOpen(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -95,7 +111,7 @@ export const EfirmaPage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openUploadModal}
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
           >
             <Upload className="h-4 w-4" />
@@ -334,7 +350,7 @@ export const EfirmaPage: React.FC = () => {
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeUploadModal}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
                 >
                   <X className="h-4 w-4" />
@@ -395,7 +411,7 @@ export const EfirmaPage: React.FC = () => {
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setModalOpen(false)}
+                    onClick={closeUploadModal}
                     className="rounded-xl border border-slate-200 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     Cancelar

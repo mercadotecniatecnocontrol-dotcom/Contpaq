@@ -5,6 +5,18 @@ import tailwindcss from '@tailwindcss/vite';
 import { handleApiRequest } from './server/apiRouter';
 import { getAuthenticatedSession } from './server/auth/authService';
 
+const configuredSupabaseOrigin = (() => {
+  const raw = String(process.env.VITE_SUPABASE_URL || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    return ` ${u.origin} ${wsProto}//${u.host}`;
+  } catch {
+    return '';
+  }
+})();
+
 const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -12,7 +24,8 @@ const PRODUCTION_CSP = [
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob:",
   "worker-src 'self' blob:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  "frame-src 'self'",
+  `connect-src 'self'${configuredSupabaseOrigin}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -42,6 +55,7 @@ const DEV_BLOCKED_PREFIXES = [
 function applyDocumentSecurityHeaders(res: ServerResponse, isProduction: boolean): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -107,107 +121,119 @@ function tecnocontrolBackendApi(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const httpReq = req as unknown as IncomingMessage;
         const httpRes = res as unknown as ServerResponse;
-        const rawUrl = httpReq.url || '/';
+        try {
+          const rawUrl = httpReq.url || '/';
 
-        if (rawUrl.startsWith('/api/')) {
-          const handled = await handleApiRequest(httpReq, httpRes);
-          if (handled) return;
-        }
+          if (rawUrl.startsWith('/api/')) {
+            const handled = await handleApiRequest(httpReq, httpRes);
+            if (handled) return;
+          }
 
-        const decoded = safeDecodePathname(rawUrl);
-        if (!decoded.ok) {
-          sendPlainError(httpRes, 403, 'Acceso denegado', false);
-          return;
-        }
+          const decoded = safeDecodePathname(rawUrl);
+          if (!decoded.ok) {
+            sendPlainError(httpRes, 403, 'Acceso denegado', false);
+            return;
+          }
 
-        const lower = decoded.decodedLower;
-        const isBlockedPrefix = DEV_BLOCKED_PREFIXES.some(
-          (prefix) => lower === prefix || lower.startsWith(`${prefix}/`) || lower.startsWith(`${prefix}.`),
-        );
-        const isSensitiveFsAccess =
-          lower.startsWith('/@fs/') &&
-          /(?:^|\/)(?:server|dist|supabase|\.git|\.github|\.env|package(?:-lock)?\.json|tsconfig|vite\.config|readme|_headers)(?:\/|$)/i.test(
-            lower,
+          const lower = decoded.decodedLower;
+          const isBlockedPrefix = DEV_BLOCKED_PREFIXES.some(
+            (prefix) => lower === prefix || lower.startsWith(`${prefix}/`) || lower.startsWith(`${prefix}.`),
           );
-        const isHiddenDotFile =
-          /\/\.[^/]+/.test(lower) && !lower.startsWith('/@') && !lower.includes('/node_modules/');
-        const isSensitiveExt = /\.(?:sql|key|cer|pem|env|log|bak|md)$/i.test(lower);
+          const isSensitiveFsAccess =
+            lower.startsWith('/@fs/') &&
+            /(?:^|\/)(?:server|dist|supabase|\.git|\.github|\.env|package(?:-lock)?\.json|tsconfig|vite\.config|readme|_headers)(?:\/|$)/i.test(
+              lower,
+            );
+          const isHiddenDotFile =
+            /\/\.[^/]+/.test(lower) && !lower.startsWith('/@') && !lower.includes('/node_modules/');
+          const isSensitiveExt = /\.(?:sql|key|cer|pem|env|log|bak|md)$/i.test(lower);
 
-        if (isBlockedPrefix || isSensitiveFsAccess || isHiddenDotFile || isSensitiveExt) {
-          sendPlainError(httpRes, 403, 'Acceso denegado', false);
-          return;
+          if (isBlockedPrefix || isSensitiveFsAccess || isHiddenDotFile || isSensitiveExt) {
+            sendPlainError(httpRes, 403, 'Acceso denegado', false);
+            return;
+          }
+
+          applyDocumentSecurityHeaders(httpRes, false);
+          next();
+        } catch {
+          if (!httpRes.headersSent) {
+            sendPlainError(httpRes, 500, 'Error interno del servidor', false);
+          }
         }
-
-        applyDocumentSecurityHeaders(httpRes, false);
-        next();
       });
     },
     configurePreviewServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const httpReq = req as unknown as IncomingMessage;
         const httpRes = res as unknown as ServerResponse;
-        const rawUrl = httpReq.url || '/';
-        const method = (httpReq.method || 'GET').toUpperCase();
+        try {
+          const rawUrl = httpReq.url || '/';
+          const method = (httpReq.method || 'GET').toUpperCase();
 
-        if (rawUrl.startsWith('/api/')) {
-          const handled = await handleApiRequest(httpReq, httpRes);
-          if (handled) return;
-        }
+          if (rawUrl.startsWith('/api/')) {
+            const handled = await handleApiRequest(httpReq, httpRes);
+            if (handled) return;
+          }
 
-        if (method !== 'GET' && method !== 'HEAD') {
-          sendPlainError(httpRes, 405, 'Método no permitido', true);
-          return;
-        }
-
-        const decoded = safeDecodePathname(rawUrl);
-        if (!decoded.ok) {
-          sendPlainError(httpRes, 403, 'Acceso denegado', true);
-          return;
-        }
-
-        const { pathname, decodedLower } = decoded;
-
-        // Bloquear explícitamente intentos de lectura de código fuente, backend, dist o configuración
-        if (
-          decodedLower.startsWith('/server') ||
-          decodedLower.startsWith('/src') ||
-          decodedLower.startsWith('/dist') ||
-          decodedLower.startsWith('/@fs') ||
-          decodedLower.startsWith('/@vite') ||
-          decodedLower.startsWith('/node_modules') ||
-          decodedLower.startsWith('/supabase') ||
-          decodedLower.startsWith('/.') ||
-          decodedLower === '/_headers' ||
-          decodedLower.endsWith('.map')
-        ) {
-          sendPlainError(httpRes, 403, 'Acceso denegado', true);
-          return;
-        }
-
-        // Lista blanca estricta: únicamente HTML raíz, activos públicos compilados y chunks privados autenticados
-        const isAllowedStatic = PREVIEW_STATIC_ALLOWLIST.has(pathname);
-        const isAllowedAsset = PREVIEW_ASSET_RE.test(pathname);
-        if (!isAllowedStatic && !isAllowedAsset) {
-          sendPlainError(httpRes, 404, 'Recurso no encontrado', true);
-          return;
-        }
-
-        // Los módulos internos del portal solo se entregan a sesiones autenticadas
-        if (pathname.startsWith('/assets/private-')) {
-          const session = getAuthenticatedSession(httpReq);
-          if (!session.authenticated) {
-            sendPlainError(httpRes, 401, 'Acceso no autorizado', true);
+          if (method !== 'GET' && method !== 'HEAD') {
+            sendPlainError(httpRes, 405, 'Método no permitido', true);
             return;
           }
-          httpRes.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
-        } else if (pathname === '/' || pathname === '/index.html') {
-          httpRes.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-        } else {
-          httpRes.setHeader('Cache-Control', 'public, max-age=3600');
-        }
 
-        applyDocumentSecurityHeaders(httpRes, true);
-        next();
+          const decoded = safeDecodePathname(rawUrl);
+          if (!decoded.ok) {
+            sendPlainError(httpRes, 403, 'Acceso denegado', true);
+            return;
+          }
+
+          const { pathname, decodedLower } = decoded;
+
+          // Bloquear explícitamente intentos de lectura de código fuente, backend, dist o configuración
+          if (
+            decodedLower.startsWith('/server') ||
+            decodedLower.startsWith('/src') ||
+            decodedLower.startsWith('/dist') ||
+            decodedLower.startsWith('/@fs') ||
+            decodedLower.startsWith('/@vite') ||
+            decodedLower.startsWith('/node_modules') ||
+            decodedLower.startsWith('/supabase') ||
+            decodedLower.startsWith('/.') ||
+            decodedLower === '/_headers' ||
+            decodedLower.endsWith('.map')
+          ) {
+            sendPlainError(httpRes, 403, 'Acceso denegado', true);
+            return;
+          }
+
+          // Lista blanca estricta: únicamente HTML raíz, activos públicos compilados y chunks privados autenticados
+          const isAllowedStatic = PREVIEW_STATIC_ALLOWLIST.has(pathname);
+          const isAllowedAsset = PREVIEW_ASSET_RE.test(pathname);
+          if (!isAllowedStatic && !isAllowedAsset) {
+            sendPlainError(httpRes, 404, 'Recurso no encontrado', true);
+            return;
+          }
+
+          // Los módulos internos del portal solo se entregan a sesiones autenticadas
+          if (pathname.startsWith('/assets/private-')) {
+            const session = getAuthenticatedSession(httpReq);
+            if (!session.authenticated) {
+              sendPlainError(httpRes, 401, 'Acceso no autorizado', true);
+              return;
+            }
+            httpRes.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+          } else if (pathname === '/' || pathname === '/index.html') {
+            httpRes.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          } else {
+            httpRes.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+
+          applyDocumentSecurityHeaders(httpRes, true);
+          next();
+        } catch {
+          if (!httpRes.headersSent) {
+            sendPlainError(httpRes, 500, 'Error interno del servidor', true);
+          }
+        }
       });
     },
   };

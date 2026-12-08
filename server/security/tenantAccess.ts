@@ -1,4 +1,5 @@
 import type { Empresa, FiscalDatabaseState, RolEmpresa } from '../../src/types/fiscal';
+import { sanitizeTextInput } from '../../src/utils/security';
 import type { PublicAuthUser } from '../auth/authService';
 
 const ROLE_WEIGHT: Record<RolEmpresa, number> = {
@@ -273,18 +274,30 @@ export function mergeScopedStateUpdate(
     return [...scopedIncoming, ...preserved];
   };
 
-  // Empresas: preservar ajenas + aplicar cambios solo sobre las autorizadas (y altas nuevas de propietario)
+  // Empresas: preservar ajenas + aplicar cambios solo sobre las autorizadas;
+  // únicamente quien es 'propietario' de CADA empresa específica puede eliminarla.
   const preservedEmpresas = currentState.empresas.filter((e) => !effectiveWritableIds.has(e.id));
   const incomingWritableEmpresas = incomingEmpresas.filter(
     (e) => e && effectiveWritableIds.has(e.id),
   );
-  // Evitar que un rol no-propietario borre una empresa existente
-  const finalWritableEmpresas =
-    ownerIds.size > 0 || canBootstrapFirstCompany
-      ? incomingWritableEmpresas
-      : currentState.empresas
-          .filter((e) => writableIds.has(e.id))
-          .map((existing) => incomingWritableEmpresas.find((inc) => inc.id === existing.id) || existing);
+  const incomingById = new Map(incomingWritableEmpresas.map((e) => [e.id, e]));
+  const finalWritableEmpresas: Empresa[] = [];
+
+  for (const existing of currentState.empresas) {
+    if (!effectiveWritableIds.has(existing.id)) continue;
+    const updated = incomingById.get(existing.id);
+    if (updated) {
+      finalWritableEmpresas.push(updated);
+    } else if (!effectiveOwnerIds.has(existing.id)) {
+      // Un rol no-propietario de esta empresa jamás puede borrarla
+      finalWritableEmpresas.push(existing);
+    }
+  }
+  for (const inc of incomingWritableEmpresas) {
+    if (!currentState.empresas.some((e) => e.id === inc.id)) {
+      finalWritableEmpresas.push(inc);
+    }
+  }
   const mergedEmpresas = [...finalWritableEmpresas, ...preservedEmpresas];
 
   // Usuarios: únicamente propietarios pueden modificar usuarios de sus empresas;
@@ -327,12 +340,28 @@ export function mergeScopedStateUpdate(
     ? incoming.conceptos.filter((con) => con && allowedNewUuids.has(con.uuid))
     : currentState.conceptos.filter((con) => allowedNewUuids.has(con.uuid));
 
-  // Bitácora estrictamente append-only (impide eliminar historial de auditoría)
+  // Bitácora estrictamente append-only con identidad estampada por el servidor (impide suplantación de usuario/rol)
   const existingBitacoraIds = new Set(currentState.bitacora.map((b) => b.id));
   const newBitacoraEntries = Array.isArray(incoming.bitacora)
-    ? incoming.bitacora.filter(
-        (b) => b && b.id && !existingBitacoraIds.has(b.id) && effectiveWritableIds.has(b.empresa_id),
-      )
+    ? incoming.bitacora
+        .filter(
+          (b) =>
+            b &&
+            typeof b.id === 'string' &&
+            b.id.length <= 80 &&
+            !existingBitacoraIds.has(b.id) &&
+            effectiveWritableIds.has(b.empresa_id),
+        )
+        .map((b) => ({
+          id: sanitizeTextInput(b.id, 80),
+          empresa_id: b.empresa_id,
+          usuario: user.nombre,
+          rol: roleMap.get(b.empresa_id) || user.rol,
+          modulo: sanitizeTextInput(String(b.modulo || 'Portal'), 80),
+          accion: sanitizeTextInput(String(b.accion || 'Actualización'), 140),
+          detalle: sanitizeTextInput(String(b.detalle || ''), 500),
+          fecha: new Date().toISOString(),
+        }))
     : [];
   const mergedBitacora = [...newBitacoraEntries, ...currentState.bitacora];
 
@@ -346,10 +375,19 @@ export function mergeScopedStateUpdate(
       )
     : currentState.indicadores_custom.filter((i) => effectiveTaxWritableIds.has(i.empresa_id));
 
+  const sanitizedIncomingGroups =
+    Array.isArray(incoming.grupos_indicadores) && effectiveTaxWritableIds.size > 0
+      ? incoming.grupos_indicadores
+          .filter((g): g is string => typeof g === 'string')
+          .map((g) => sanitizeTextInput(g, 60))
+          .filter((g) => g.length >= 2)
+      : [];
+
   const nextState: FiscalDatabaseState = {
     empresas: mergedEmpresas,
     usuarios: mergedUsuarios,
-    efirmas: mergeByEmpresa(currentState.efirmas, incoming.efirmas, effectiveOwnerIds),
+    // efirmas es estrictamente de solo lectura en PUT /api/state; solo POST /api/efirma/upload puede mutarla tras validación X.509
+    efirmas: currentState.efirmas,
     descargas: mergeByEmpresa(currentState.descargas, incoming.descargas, effectiveWritableIds),
     cfdis: mergedCfdis,
     relaciones: mergeByEmpresa(currentState.relaciones, incoming.relaciones, effectiveWritableIds),
@@ -367,10 +405,9 @@ export function mergeScopedStateUpdate(
       effectiveTaxWritableIds,
     ),
     indicadores_custom: [...incomingIndicadores, ...preservedIndicadores],
-    grupos_indicadores:
-      Array.isArray(incoming.grupos_indicadores) && effectiveTaxWritableIds.size > 0
-        ? Array.from(new Set([...currentState.grupos_indicadores, ...incoming.grupos_indicadores]))
-        : currentState.grupos_indicadores,
+    grupos_indicadores: Array.from(
+      new Set([...currentState.grupos_indicadores, ...sanitizedIncomingGroups]),
+    ).slice(0, 30),
     notificaciones: mergeByEmpresa(
       currentState.notificaciones,
       incoming.notificaciones,

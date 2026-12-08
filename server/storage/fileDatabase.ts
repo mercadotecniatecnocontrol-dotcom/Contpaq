@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FiscalDatabaseState } from '../../src/types/fiscal';
@@ -79,7 +80,17 @@ export function createCleanInitialState(): FiscalDatabaseState {
 function normalizeSingleNayraProfile(state: FiscalDatabaseState): FiscalDatabaseState {
   if (!Array.isArray(state.usuarios)) return state;
   const cleanedUsers = state.usuarios
-    .filter((u) => !LEGACY_DEMO_USER_EMAILS.has(u.correo.toLowerCase()))
+    .filter((u) => {
+      if (!u || typeof u.correo !== 'string') return false;
+      // Solo filtrar correos demo si fueron creados por la semilla inicial ('Sistema' en 2026-01)
+      if (
+        LEGACY_DEMO_USER_EMAILS.has(u.correo.toLowerCase()) &&
+        u.invitado_por === 'Sistema'
+      ) {
+        return false;
+      }
+      return true;
+    })
     .map((u) =>
       u.correo.toLowerCase() === 'contabilidad@tecnocontrol.com.mx'
         ? { ...u, nombre: 'C.P. Nayra Mendoza', rol: 'propietario' as const }
@@ -128,18 +139,24 @@ class NodeFileStorageAdapter implements BackendStorageAdapter {
     }
 
     try {
+      const st = fs.statSync(DB_FILE_PATH);
+      if (st.size === 0) {
+        const clean = createCleanInitialState();
+        return this.saveState(clean);
+      }
       const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
       const parsed = safeJsonParse<FiscalDatabaseState>(raw);
       if (!parsed || !Array.isArray(parsed.empresas)) {
-        const clean = createCleanInitialState();
-        return this.saveState(clean);
+        throw new Error('Estructura de fiscal_db.json corrupta o inválida.');
       }
       const normalized = normalizeSingleNayraProfile(parsed);
       this.cache = normalized;
       return normalized;
-    } catch {
-      const clean = createCleanInitialState();
-      return this.saveState(clean);
+    } catch (err) {
+      if (this.cache) {
+        return this.cache;
+      }
+      throw err;
     }
   }
 
@@ -147,9 +164,22 @@ class NodeFileStorageAdapter implements BackendStorageAdapter {
     this.ensureDataDir();
     // Jamás persistir llaves privadas ni contraseñas en la base de datos general
     const sanitized = stripSensitiveSecrets(normalizeSingleNayraProfile(state));
-    const tmpPath = `${DB_FILE_PATH}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, DB_FILE_PATH);
+    const uniqueSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+    const tmpPath = `${DB_FILE_PATH}.${uniqueSuffix}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2), {
+      encoding: 'utf-8',
+      mode: 0o600,
+    });
+    try {
+      fs.renameSync(tmpPath, DB_FILE_PATH);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
+      throw err;
+    }
     this.cache = sanitized;
     return sanitized;
   }

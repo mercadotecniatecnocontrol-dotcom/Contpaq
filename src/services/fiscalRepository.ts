@@ -5,6 +5,7 @@ import type {
   CfdiRelacion,
   FiscalDatabaseState,
   RolEmpresa,
+  TipoDocumentoFiscal,
 } from '../types/fiscal';
 import { stripSensitiveSecrets } from '../utils/security';
 
@@ -192,16 +193,33 @@ export interface FiscalDataRepository {
     empresaId: string,
     actor?: BackendActorHeaders,
   ): Promise<{ ok: boolean; linkedCount?: number; state?: FiscalDatabaseState }>;
+  uploadDocumentoPdf(
+    payload: {
+      empresaId: string;
+      tipo: TipoDocumentoFiscal;
+      pdfFile: File;
+    },
+    actor?: BackendActorHeaders,
+  ): Promise<{
+    ok: boolean;
+    pdfUrl?: string;
+    fileName?: string;
+    error?: string;
+  }>;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const CHUNK_SIZE = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return btoa(binary);
 }
 
 async function fileToBase64(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
+  return bytesToBase64(new Uint8Array(buf));
 }
 
 class HybridBackendFiscalRepository implements FiscalDataRepository {
@@ -535,6 +553,87 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
       return data;
     } catch {
       return { ok: false };
+    }
+  }
+
+  async uploadDocumentoPdf(
+    payload: {
+      empresaId: string;
+      tipo: TipoDocumentoFiscal;
+      pdfFile: File;
+    },
+    actor?: BackendActorHeaders,
+  ) {
+    try {
+      const lowerName = payload.pdfFile.name.toLowerCase().trim();
+      if (!lowerName.endsWith('.pdf')) {
+        return {
+          ok: false,
+          error: 'Únicamente se admiten archivos con extensión .pdf.',
+        };
+      }
+      if (payload.pdfFile.size < 64 || payload.pdfFile.size > 12 * 1024 * 1024) {
+        return {
+          ok: false,
+          error: 'El archivo PDF está vacío o excede el tamaño máximo permitido (12 MB).',
+        };
+      }
+
+      const buf = await payload.pdfFile.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const isPdfMagic =
+        bytes.byteLength >= 5 &&
+        bytes[0] === 0x25 && // %
+        bytes[1] === 0x50 && // P
+        bytes[2] === 0x44 && // D
+        bytes[3] === 0x46 && // F
+        bytes[4] === 0x2d;   // -
+
+      if (!isPdfMagic) {
+        return {
+          ok: false,
+          error:
+            'Archivo rechazado por seguridad: el contenido binario no corresponde a un PDF real (%PDF-).',
+        };
+      }
+
+      const pdfBase64 = bytesToBase64(bytes);
+      const res = await fetch(`${API_BASE}/documentos/upload-pdf`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildHeaders(actor),
+        body: JSON.stringify({
+          empresaId: payload.empresaId,
+          tipo: payload.tipo,
+          fileName: payload.pdfFile.name,
+          pdfBase64,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        ok: boolean;
+        pdfUrl?: string;
+        fileName?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok || !data.pdfUrl) {
+        return {
+          ok: false,
+          error: data.error || 'No fue posible validar y resguardar el archivo PDF.',
+        };
+      }
+
+      return {
+        ok: true,
+        pdfUrl: data.pdfUrl,
+        fileName: data.fileName || payload.pdfFile.name,
+      };
+    } catch {
+      return {
+        ok: false,
+        error: 'Error de conexión al validar el archivo PDF con el servidor.',
+      };
     }
   }
 }

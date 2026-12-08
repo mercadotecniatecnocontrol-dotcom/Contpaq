@@ -22,7 +22,7 @@ const BLOCKED_EXECUTABLE_EXTS = new Set([
 
 const ALLOWED_DOC_EXTS = new Set([
   '.pdf', '.docx', '.pptx', '.xlsx', '.xls', '.ods', '.csv', '.tsv',
-  '.xml', '.zip', '.txt', '.json', '.md', '.html', '.htm', '.cer', '.key',
+  '.xml', '.zip', '.txt', '.json', '.md', '.cer', '.key',
 ]);
 
 // Patrones de Inyección SQL (clásica, booleana, UNION, stacked queries, time-based, introspección)
@@ -128,32 +128,50 @@ export function sanitizeFileName(raw: string): string {
 export function sanitizeSafeUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
-  if (
-    trimmed.startsWith('blob:') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://127.0.0.1') ||
-    trimmed.startsWith('http://localhost') ||
-    trimmed.startsWith('./') ||
-    trimmed.startsWith('/')
-  ) {
+  if (!trimmed || trimmed.startsWith('//') || /[\x00-\x1F\x7F]/.test(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.startsWith('./') || trimmed.startsWith('/')) {
     return trimmed;
+  }
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') {
+        return trimmed;
+      }
+      if (
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+      ) {
+        return trimmed;
+      }
+    } catch {
+      return undefined;
+    }
   }
   return undefined;
 }
 
-// Protección contra Excel / CSV Formula Injection (DDE / =HYPERLINK / =CMD / + / - / @)
+// Protección contra Excel / CSV Formula Injection (DDE / =HYPERLINK / =CMD / + / - / @ / |)
 export function sanitizeExcelCell(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   const cleaned = value.replace(/\0/g, '');
   if (!cleaned) return '';
 
+  if (/^[\t\r\n]/.test(cleaned)) {
+    return `'${cleaned}`;
+  }
+
+  const trimmedStart = cleaned.trimStart();
+
   // Permitir montos negativos legítimos como "-$1,250.00" o "-450.50"
-  if (/^-\$?\s*\d[\d,]*(?:\.\d+)?%?$/.test(cleaned.trim())) {
+  if (/^-\$?\s*\d[\d,]*(?:\.\d+)?%?$/.test(trimmedStart)) {
     return cleaned;
   }
 
-  // Neutralizar cualquier fórmula o comando ejecutable al inicio de celda
-  if (/^[=+\-@\t\r]/.test(cleaned)) {
+  // Neutralizar cualquier fórmula o comando ejecutable al inicio (incluso tras espacios iniciales)
+  if (/^[=+\-@|]/.test(trimmedStart)) {
     return `'${cleaned}`;
   }
   return cleaned;

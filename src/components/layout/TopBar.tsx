@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  BookOpen,
   Building2,
   CheckCheck,
   ChevronDown,
@@ -8,14 +9,22 @@ import {
   EyeOff,
   HelpCircle,
   LogOut,
+  Mail,
   Menu,
+  Search,
   Settings,
   Shield,
   Sparkles,
   Star,
+  UserCircle2,
 } from 'lucide-react';
-import type { FiscalRoute, PreferenciasNotificacion } from '../../types/fiscal';
+import type {
+  FiscalRoute,
+  NotificacionFiscal,
+  PreferenciasNotificacion,
+} from '../../types/fiscal';
 import {
+  canAccessRoute,
   normalizeFiscalRoute,
   type RouteFilterPreset,
   useFiscal,
@@ -25,6 +34,9 @@ import { CATALOGO_ROLES, formatDateTime, shortUuid } from '../../utils/format';
 
 interface TopBarProps {
   onOpenMobileMenu: () => void;
+  onOpenProfile?: () => void;
+  onOpenHelp?: () => void;
+  onOpenAllNotifications?: () => void;
 }
 
 const NOTIF_PREF_LABELS: Array<{ key: keyof PreferenciasNotificacion; label: string }> = [
@@ -36,7 +48,24 @@ const NOTIF_PREF_LABELS: Array<{ key: keyof PreferenciasNotificacion; label: str
   { key: 'efirma_vencimiento', label: 'e.firma próxima a vencer' },
 ];
 
-export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
+function resolveNotifTargetRoute(n: NotificacionFiscal): FiscalRoute {
+  const fallbackByType: Record<string, FiscalRoute> = {
+    cancelacion_proceso: n.titulo.toLowerCase().includes('recibido') ? 'recibidos' : 'emitidos',
+    cfdi_cancelado: n.titulo.toLowerCase().includes('recibido') ? 'recibidos' : 'emitidos',
+    descarga_error: 'sincronizacion',
+    indicador_incidencia: 'indicadores',
+    opinion_negativa: 'documentos',
+    efirma_vencimiento: 'efirma',
+  };
+  return normalizeFiscalRoute(n.ruta_destino, fallbackByType[n.tipo] || 'sincronizacion');
+}
+
+export const TopBar: React.FC<TopBarProps> = ({
+  onOpenMobileMenu,
+  onOpenProfile,
+  onOpenHelp,
+  onOpenAllNotifications,
+}) => {
   const {
     db,
     activeEmpresa,
@@ -58,6 +87,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
   const activeGuide = PAGE_GUIDE_CATALOG[activeRoute] || PAGE_GUIDE_CATALOG.dashboard;
 
   const [companyOpen, setCompanyOpen] = useState(false);
+  const [companySearch, setCompanySearch] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<'todas' | 'no_leidas' | 'leidas'>('todas');
   const [showNotifConfig, setShowNotifConfig] = useState(false);
@@ -79,9 +109,13 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
   }, []);
 
   const companyNotifs = db.notificaciones.filter(
-    (n) => n.empresa_id === activeEmpresa.id && notifPrefs[n.tipo],
+    (n) =>
+      n.empresa_id === activeEmpresa.id &&
+      notifPrefs[n.tipo] &&
+      canAccessRoute(currentUser.rol, resolveNotifTargetRoute(n)),
   );
   const unreadCount = companyNotifs.filter((n) => !n.leida).length;
+  const bellBadgeCount = notifPrefs.canal_portal !== false ? unreadCount : 0;
 
   const filteredNotifs = companyNotifs.filter((n) => {
     if (notifTab === 'no_leidas') return !n.leida;
@@ -142,13 +176,34 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
               <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 Empresas disponibles
               </div>
+              {db.empresas.length > 1 && (
+                <div className="relative px-2 pb-1.5">
+                  <Search className="pointer-events-none absolute top-1/2 left-4 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={companySearch}
+                    onChange={(e) => setCompanySearch(e.target.value)}
+                    placeholder="Buscar empresa o RFC..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2.5 pl-7 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              )}
               <div className="max-h-60 space-y-1 overflow-y-auto">
                 {db.empresas.length === 0 ? (
                   <p className="px-2.5 py-3 text-center text-xs text-slate-500">
                     Aún no hay empresas registradas.
                   </p>
                 ) : (
-                  db.empresas.map((emp) => {
+                  db.empresas
+                    .filter((emp) => {
+                      const q = companySearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        emp.razon_social.toLowerCase().includes(q) ||
+                        emp.rfc.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((emp) => {
                     const isCurrent = emp.id === activeEmpresa.id;
                     return (
                       <button
@@ -157,6 +212,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                         onClick={() => {
                           selectEmpresa(emp.id);
                           setCompanyOpen(false);
+                          setCompanySearch('');
                         }}
                         className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
                           isCurrent ? 'bg-blue-50 text-blue-900' : 'hover:bg-slate-50'
@@ -237,11 +293,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
             className="btn-tactile relative rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <Bell className="h-4 w-4" />
-            {unreadCount > 0 && (
+            {bellBadgeCount > 0 && (
               <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center">
                 <span className="absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75 animate-radar-ping" />
                 <span className="relative flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                  {unreadCount}
+                  {bellBadgeCount}
                 </span>
               </span>
             )}
@@ -281,28 +337,72 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
               </div>
 
               {showNotifConfig ? (
-                <div className="space-y-2 p-4">
-                  <p className="text-xs font-semibold text-slate-700">
-                    Eventos activos en notificaciones
-                  </p>
-                  {NOTIF_PREF_LABELS.map((item) => (
-                    <label
-                      key={item.key}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50"
-                    >
-                      <span>{item.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={notifPrefs[item.key]}
-                        onChange={(e) => updateNotifPrefs({ [item.key]: e.target.checked })}
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                    </label>
-                  ))}
+                <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Canales de entrega
+                    </p>
+                    <div className="mt-1.5 space-y-1.5">
+                      <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs cursor-pointer">
+                        <div>
+                          <p className="font-semibold text-slate-800">En el portal</p>
+                          <p className="text-[11px] text-slate-500">
+                            Alertas dentro de la campana de notificaciones
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={notifPrefs.canal_portal !== false}
+                          onChange={(e) => updateNotifPrefs({ canal_portal: e.target.checked })}
+                          className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs cursor-pointer">
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            <Mail className="h-3.5 w-3.5 text-blue-600" />
+                            Correo electrónico
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            Destino: {notifPrefs.correo_destino || currentUser.correo}
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(notifPrefs.canal_email)}
+                          onChange={(e) => updateNotifPrefs({ canal_email: e.target.checked })}
+                          className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Categorías de alertas activas
+                    </p>
+                    <div className="mt-1.5 space-y-1.5">
+                      {NOTIF_PREF_LABELS.map((item) => (
+                        <label
+                          key={item.key}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50"
+                        >
+                          <span>{item.label}</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(notifPrefs[item.key])}
+                            onChange={(e) => updateNotifPrefs({ [item.key]: e.target.checked })}
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowNotifConfig(false)}
-                    className="mt-2 w-full rounded-lg bg-slate-900 py-1.5 text-xs font-medium text-white hover:bg-slate-800 cursor-pointer"
+                    className="mt-1 w-full rounded-lg bg-slate-900 py-1.5 text-xs font-medium text-white hover:bg-slate-800 cursor-pointer"
                   >
                     Volver a notificaciones
                   </button>
@@ -347,23 +447,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                             markNotificationRead(n.id);
                             setNotifOpen(false);
 
-                            // Determinar la ruta destino real según la notificación y su tipo
-                            const fallbackByType: Record<string, FiscalRoute> = {
-                              cancelacion_proceso: n.titulo.toLowerCase().includes('recibido')
-                                ? 'recibidos'
-                                : 'emitidos',
-                              cfdi_cancelado: n.titulo.toLowerCase().includes('recibido')
-                                ? 'recibidos'
-                                : 'emitidos',
-                              descarga_error: 'sincronizacion',
-                              indicador_incidencia: 'indicadores',
-                              opinion_negativa: 'documentos',
-                              efirma_vencimiento: 'efirma',
-                            };
-                            const targetRoute = normalizeFiscalRoute(
-                              n.ruta_destino,
-                              fallbackByType[n.tipo] || 'sincronizacion',
-                            );
+                            const targetRoute = resolveNotifTargetRoute(n);
 
                             const preset: RouteFilterPreset | undefined =
                               n.tipo === 'cancelacion_proceso'
@@ -403,6 +487,21 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                       ))
                     )}
                   </div>
+
+                  {onOpenAllNotifications && (
+                    <div className="border-t border-slate-100 p-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          onOpenAllNotifications();
+                        }}
+                        className="w-full rounded-xl bg-slate-50 py-2 text-center text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"
+                      >
+                        Ver todas las notificaciones
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -454,6 +553,32 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                 </div>
               </div>
               <div className="mt-2.5 space-y-1.5">
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <UserCircle2 className="h-3.5 w-3.5 text-blue-600" />
+                    Mi perfil y empresas
+                  </button>
+                )}
+                {onOpenHelp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleOpen(false);
+                      onOpenHelp();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-blue-600" />
+                    Manual de referencia y ayuda
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

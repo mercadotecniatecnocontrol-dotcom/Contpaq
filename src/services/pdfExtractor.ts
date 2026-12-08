@@ -8,6 +8,7 @@ export interface PdfExtractionResult {
   isScannedLikely: boolean;
 }
 
+const MAX_EXTRACTED_PDF_PAGES = 60;
 let workerConfigured = false;
 
 export async function extractPdfTextFromBuffer(
@@ -36,63 +37,72 @@ export async function extractPdfTextFromBuffer(
   const pdf = await loadingTask.promise;
   const pages: string[] = [];
 
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    const content = await page.getTextContent();
+  try {
+    const pagesToExtract = Math.min(pdf.numPages, MAX_EXTRACTED_PDF_PAGES);
+    for (let pageNum = 1; pageNum <= pagesToExtract; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const content = await page.getTextContent();
 
-    // Agrupar fragmentos de texto respetando saltos de línea según coordenada vertical Y
-    const lineBuckets: Array<{
-      y: number;
-      parts: Array<{ x: number; width: number; str: string }>;
-    }> = [];
+      // Agrupar fragmentos de texto respetando saltos de línea según coordenada vertical Y
+      const lineBuckets: Array<{
+        y: number;
+        parts: Array<{ x: number; width: number; str: string }>;
+      }> = [];
 
-    for (const item of content.items) {
-      if (!('str' in item)) continue;
-      const str = item.str || '';
-      if (!str.trim()) continue;
-      const x = Array.isArray(item.transform) ? Number(item.transform[4] || 0) : 0;
-      const y = Array.isArray(item.transform) ? Number(item.transform[5] || 0) : 0;
-      const width = 'width' in item ? Number(item.width || 0) : 0;
+      for (const item of content.items) {
+        if (!('str' in item)) continue;
+        const str = item.str || '';
+        if (!str.trim()) continue;
+        const x = Array.isArray(item.transform) ? Number(item.transform[4] || 0) : 0;
+        const y = Array.isArray(item.transform) ? Number(item.transform[5] || 0) : 0;
+        const width = 'width' in item ? Number(item.width || 0) : 0;
 
-      const existing = lineBuckets.find((b) => Math.abs(b.y - y) <= 3.5);
-      if (existing) {
-        existing.parts.push({ x, width, str });
-      } else {
-        lineBuckets.push({ y, parts: [{ x, width, str }] });
+        const existing = lineBuckets.find((b) => Math.abs(b.y - y) <= 3.5);
+        if (existing) {
+          existing.parts.push({ x, width, str });
+        } else {
+          lineBuckets.push({ y, parts: [{ x, width, str }] });
+        }
       }
+
+      lineBuckets.sort((a, b) => b.y - a.y);
+      const pageLines = lineBuckets
+        .map((b) => {
+          const sorted = b.parts.sort((p1, p2) => p1.x - p2.x);
+          let line = '';
+          for (let i = 0; i < sorted.length; i++) {
+            const cur = sorted[i];
+            if (i > 0) {
+              const prev = sorted[i - 1];
+              const gap = cur.x - (prev.x + prev.width);
+              // Insertar espacio cuando hay separación real entre palabras/columnas
+              if (gap > 2 && !line.endsWith(' ') && !cur.str.startsWith(' ')) {
+                line += gap > 22 ? '  ' : ' ';
+              }
+            }
+            line += cur.str;
+          }
+          return line.replace(/[ \t]+/g, ' ').trim();
+        })
+        .filter(Boolean);
+
+      pages.push(pageLines.join('\n'));
     }
 
-    lineBuckets.sort((a, b) => b.y - a.y);
-    const pageLines = lineBuckets
-      .map((b) => {
-        const sorted = b.parts.sort((p1, p2) => p1.x - p2.x);
-        let line = '';
-        for (let i = 0; i < sorted.length; i++) {
-          const cur = sorted[i];
-          if (i > 0) {
-            const prev = sorted[i - 1];
-            const gap = cur.x - (prev.x + prev.width);
-            // Insertar espacio cuando hay separación real entre palabras/columnas
-            if (gap > 2 && !line.endsWith(' ') && !cur.str.startsWith(' ')) {
-              line += gap > 22 ? '  ' : ' ';
-            }
-          }
-          line += cur.str;
-        }
-        return line.replace(/[ \t]+/g, ' ').trim();
-      })
-      .filter(Boolean);
+    const fullText = pages.join('\n\n').trim();
+    const isScannedLikely = fullText.replace(/\s+/g, '').length < 25;
 
-    pages.push(pageLines.join('\n'));
+    return {
+      text: fullText,
+      pages,
+      pageCount: pdf.numPages,
+      isScannedLikely,
+    };
+  } finally {
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // ignore cleanup error
+    }
   }
-
-  const fullText = pages.join('\n\n').trim();
-  const isScannedLikely = fullText.replace(/\s+/g, '').length < 25;
-
-  return {
-    text: fullText,
-    pages,
-    pageCount: pdf.numPages,
-    isScannedLikely,
-  };
 }

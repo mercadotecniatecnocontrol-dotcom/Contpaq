@@ -306,7 +306,7 @@ function correctTokens(rawNorm: string): { tokens: string[]; wasCorrected: boole
       return tok;
     }
 
-    if (CHAT_SHORTHAND[tok]) {
+    if (Object.prototype.hasOwnProperty.call(CHAT_SHORTHAND, tok)) {
       const mapped = CHAT_SHORTHAND[tok];
       if (mapped !== tok) wasCorrected = true;
       return mapped;

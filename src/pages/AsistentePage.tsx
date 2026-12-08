@@ -19,8 +19,9 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { useFiscal } from '../context/FiscalContext';
+import { canAccessRoute, useFiscal } from '../context/FiscalContext';
 import { formatDateTime } from '../utils/format';
+import { safeJsonParse } from '../utils/security';
 import {
   type AssistantMessage,
   SUGERENCIAS_ASISTENTE,
@@ -33,7 +34,7 @@ import type { DocumentFormat } from '../services/documentAnalyzer';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { AssistantMessageView } from '../components/shared/AssistantMessageView';
 
-const ACCEPTED_DOC_TYPES = '.pdf,.docx,.pptx,.xlsx,.xls,.csv,.xml,.zip,.txt,.json,.md,.html';
+const ACCEPTED_DOC_TYPES = '.pdf,.docx,.pptx,.xlsx,.xls,.csv,.xml,.zip,.txt,.json,.md';
 
 const EXTRA_QUICK_PROMPTS = [
   'Guía paso a paso para usar el portal',
@@ -97,11 +98,27 @@ export const AsistentePage: React.FC = () => {
   const [chatHistory, setChatHistory] = useState<SavedChatSession[]>(() => {
     try {
       const raw = localStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
+      if (!raw) return [];
+      const parsed = safeJsonParse<unknown>(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (item): item is SavedChatSession =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as SavedChatSession).id === 'string' &&
+          typeof (item as SavedChatSession).title === 'string' &&
+          typeof (item as SavedChatSession).firstPrompt === 'string',
+      );
     } catch {
       return [];
     }
   });
+  const visibleChatHistory = chatHistory.filter(
+    (s) => !s.empresaId || s.empresaId === activeEmpresa.id,
+  );
+  const accessibleGuides = ALL_PAGE_GUIDES_ORDERED.filter((g) =>
+    canAccessRoute(currentUser.rol, g.route),
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -371,7 +388,7 @@ export const AsistentePage: React.FC = () => {
             </div>
 
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-              {ALL_PAGE_GUIDES_ORDERED.map((guide) => (
+              {accessibleGuides.map((guide) => (
                 <button
                   key={guide.route}
                   type="button"
@@ -410,14 +427,14 @@ export const AsistentePage: React.FC = () => {
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            {chatHistory.length === 0 ? (
+            {visibleChatHistory.length === 0 ? (
               <p className="py-4 text-center text-slate-500">
                 Aún no hay conversaciones archivadas. Al iniciar un nuevo chat o abrir este panel con
                 mensajes activos se guardan automáticamente.
               </p>
             ) : (
               <div className="mt-2.5 max-h-52 space-y-2 overflow-y-auto">
-                {chatHistory.map((item) => (
+                {visibleChatHistory.map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 hover:border-blue-200 hover:bg-blue-50/40"

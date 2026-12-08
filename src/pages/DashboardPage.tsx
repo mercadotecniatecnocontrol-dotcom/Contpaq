@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Calculator,
   CheckCircle2,
+  FileSpreadsheet,
   FileWarning,
   Info,
   Link2,
@@ -23,7 +24,11 @@ import {
   YAxis,
 } from 'recharts';
 import { useFiscal } from '../context/FiscalContext';
-import { getResumenMensual } from '../services/fiscalCalculations';
+import {
+  getDesgloseAnualIngresosNominales,
+  getResumenMensual,
+} from '../services/fiscalCalculations';
+import { exportToExcel } from '../utils/exportExcel';
 import {
   formatMoney,
   formatShortDate,
@@ -42,6 +47,7 @@ export const DashboardPage: React.FC = () => {
   const [selectedYear, setSelectedYear] = useState('2026');
   const [selectedMes, setSelectedMes] = useState('2026-10');
   const [desgloseOpen, setDesgloseOpen] = useState(false);
+  const [desgloseTab, setDesgloseTab] = useState<'anual' | 'mes'>('anual');
   const [showIngresosBar, setShowIngresosBar] = useState(true);
   const [showGastosBar, setShowGastosBar] = useState(true);
 
@@ -120,6 +126,12 @@ export const DashboardPage: React.FC = () => {
     [companyCfdis, selectedYear],
   );
   const cfdisAnualesRegistrados = companyCfdisInYear.length;
+
+  // Desglose anual Ene–Dic de ingresos nominales (Vigentes, Cancelados, Ingresos, Descuentos, Netos)
+  const desgloseAnualNominales = useMemo(
+    () => getDesgloseAnualIngresosNominales(db, activeEmpresa.id, selectedYear),
+    [db, activeEmpresa.id, selectedYear],
+  );
 
   // Desglose ingresos nominales del mes seleccionado
   const desgloseIngresos = useMemo(
@@ -632,9 +644,15 @@ export const DashboardPage: React.FC = () => {
 
           <div className="stagger-grid mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl bg-slate-50 p-4 transition-colors hover:bg-slate-100/80">
-              <span className="text-xs text-slate-500">Ingresos brutos</span>
+              <span className="text-xs text-slate-500">Ingresos brutos ({mesLabel})</span>
               <p className="mt-1 text-lg font-bold text-slate-900">
                 <Money value={mesActual.ingresos} animate />
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Ejercicio {selectedYear}:{' '}
+                <strong className="text-slate-700">
+                  <Money value={desgloseAnualNominales.totales.ingresos} />
+                </strong>
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 p-4 transition-colors hover:bg-slate-100/80">
@@ -642,81 +660,243 @@ export const DashboardPage: React.FC = () => {
               <p className="mt-1 text-lg font-bold text-amber-700">
                 <Money value={-mesActual.descuentos} animate />
               </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Ejercicio {selectedYear}:{' '}
+                <strong className="text-amber-800">
+                  <Money value={-desgloseAnualNominales.totales.descuentos} />
+                </strong>
+              </p>
             </div>
             <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4">
               <span className="text-xs font-medium text-blue-700">Ingresos nominales netos</span>
               <p className="mt-1 text-lg font-bold text-blue-900">
                 <Money value={mesActual.ingresosNetos} animate />
               </p>
+              <p className="mt-1 text-[11px] text-blue-700/90">
+                Ejercicio {selectedYear}:{' '}
+                <strong className="text-blue-950">
+                  <Money value={desgloseAnualNominales.totales.ingresosNetos} />
+                </strong>
+              </p>
             </div>
           </div>
         </div>
 
-        {/* Modal Desglose de Ingresos Nominales */}
+        {/* Modal Detalle de Ingresos Nominales (Matriz Anual Ene–Dic + CFDIs del mes) */}
         {desgloseOpen && (
           <div className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-            <div className="animate-modal-pop flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div className="animate-modal-pop flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    Desglose de ingresos nominales · {mesLabel}
+                    Detalle de Ingresos nominales · Ejercicio {selectedYear}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Comprobantes emitidos vigentes tipo Ingreso (I) y Egreso (E).
+                    Desglose mensual de comprobantes vigentes, cancelados, facturación bruta, descuentos e ingresos netos.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDesgloseOpen(false)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (desgloseTab === 'anual') {
+                        exportToExcel(
+                          [...desgloseAnualNominales.rows, desgloseAnualNominales.totales].map(
+                            (r) => ({
+                              Mes: r.mesLargo,
+                              Vigentes: r.vigentes,
+                              Cancelados: r.cancelados,
+                              Ingresos: r.ingresos,
+                              Descuentos: r.descuentos,
+                              'Ingresos netos': r.ingresosNetos,
+                            }),
+                          ),
+                          `Detalle_Ingresos_Nominales_${selectedYear}_${activeEmpresa.rfc}`,
+                          `Nominales_${selectedYear}`,
+                        );
+                      } else {
+                        exportToExcel(
+                          desgloseIngresos.map((c) => {
+                            const sign = c.tipo === 'E' ? -1 : 1;
+                            const fx = c.moneda === 'MXN' ? 1 : c.tipo_cambio;
+                            return {
+                              UUID: c.uuid,
+                              Folio: `${c.serie}-${c.folio}`,
+                              Tipo: c.tipo === 'E' ? 'Nota crédito' : 'Ingreso',
+                              Fecha: c.fecha_fiscal,
+                              Cliente: c.nombre_receptor,
+                              RFC: c.rfc_receptor,
+                              Método: c.metodo_pago,
+                              'Neto MXN': Number(((c.subtotal - c.descuento) * fx * sign).toFixed(2)),
+                            };
+                          }),
+                          `CFDIs_Ingresos_Nominales_${selectedMes}_${activeEmpresa.rfc}`,
+                          selectedMes,
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Exportar XLS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDesgloseOpen(false)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
+
+              <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-2.5">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setDesgloseTab('anual')}
+                    className={`rounded-lg px-3 py-1 cursor-pointer ${
+                      desgloseTab === 'anual' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Resumen anual (Ene–Dic)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDesgloseTab('mes')}
+                    className={`rounded-lg px-3 py-1 cursor-pointer ${
+                      desgloseTab === 'mes' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    CFDIs de {mesLabel} ({desgloseIngresos.length})
+                  </button>
+                </div>
+              </div>
+
               <div className="flex-1 overflow-y-auto p-5">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <tr>
-                        <th className="px-3 py-2 font-semibold">Folio</th>
-                        <th className="px-3 py-2 font-semibold">Tipo</th>
-                        <th className="px-3 py-2 font-semibold">Cliente</th>
-                        <th className="px-3 py-2 font-semibold">Método</th>
-                        <th className="px-3 py-2 text-right font-semibold">Neto MXN</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {desgloseIngresos.map((c) => {
-                        const sign = c.tipo === 'E' ? -1 : 1;
-                        const neto =
-                          (c.subtotal - c.descuento) * (c.moneda === 'MXN' ? 1 : c.tipo_cambio) * sign;
-                        return (
-                          <tr key={c.uuid} className="hover:bg-slate-50">
-                            <td className="px-3 py-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDesgloseOpen(false);
-                                  openCfdiDetail(c.uuid);
-                                }}
-                                className="font-semibold text-blue-700 hover:underline cursor-pointer"
-                              >
-                                {c.serie}-{c.folio}
-                              </button>
-                            </td>
-                            <td className="px-3 py-2">{c.tipo === 'E' ? 'Nota crédito' : 'Ingreso'}</td>
-                            <td className="max-w-[200px] truncate px-3 py-2 text-slate-700">
-                              {c.nombre_receptor}
-                            </td>
-                            <td className="px-3 py-2">{c.metodo_pago}</td>
-                            <td className="px-3 py-2 text-right font-semibold">
-                              <Money value={neto} />
+                  {desgloseTab === 'anual' ? (
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2.5 font-semibold">Mes</th>
+                          <th className="px-3 py-2.5 text-center font-semibold">Vigentes</th>
+                          <th className="px-3 py-2.5 text-center font-semibold">Cancelados</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Ingresos</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Descuentos</th>
+                          <th className="px-3 py-2.5 text-right font-semibold">Ingresos netos</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {desgloseAnualNominales.rows.map((r) => {
+                          const isCurrent = r.periodo === selectedMes;
+                          return (
+                            <tr
+                              key={r.periodo}
+                              onClick={() => {
+                                setSelectedMes(r.periodo);
+                                setDesgloseTab('mes');
+                              }}
+                              title="Clic para ver los CFDIs de este mes"
+                              className={`cursor-pointer transition-colors ${
+                                isCurrent ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <td className="px-3 py-2 text-slate-800">{r.mesLargo}</td>
+                              <td className="px-3 py-2 text-center font-mono-code text-emerald-700">
+                                {r.vigentes}
+                              </td>
+                              <td className="px-3 py-2 text-center font-mono-code text-rose-600">
+                                {r.cancelados}
+                              </td>
+                              <td className="px-3 py-2 text-right text-slate-700">
+                                <Money value={r.ingresos} />
+                              </td>
+                              <td className="px-3 py-2 text-right text-amber-700">
+                                <Money value={r.descuentos} />
+                              </td>
+                              <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                                <Money value={r.ingresosNetos} />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        <tr className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900">
+                          <td className="px-3 py-2.5">{desgloseAnualNominales.totales.mesLargo}</td>
+                          <td className="px-3 py-2.5 text-center text-emerald-800">
+                            {desgloseAnualNominales.totales.vigentes}
+                          </td>
+                          <td className="px-3 py-2.5 text-center text-rose-700">
+                            {desgloseAnualNominales.totales.cancelados}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <Money value={desgloseAnualNominales.totales.ingresos} />
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-amber-800">
+                            <Money value={desgloseAnualNominales.totales.descuentos} />
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-blue-950">
+                            <Money value={desgloseAnualNominales.totales.ingresosNetos} />
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Folio</th>
+                          <th className="px-3 py-2 font-semibold">Tipo</th>
+                          <th className="px-3 py-2 font-semibold">Cliente</th>
+                          <th className="px-3 py-2 font-semibold">Método</th>
+                          <th className="px-3 py-2 text-right font-semibold">Neto MXN</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {desgloseIngresos.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-3 py-8 text-center text-slate-500">
+                              Sin comprobantes de ingreso registrados en {mesLabel}.
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                        ) : (
+                          desgloseIngresos.map((c) => {
+                            const sign = c.tipo === 'E' ? -1 : 1;
+                            const neto =
+                              (c.subtotal - c.descuento) *
+                              (c.moneda === 'MXN' ? 1 : c.tipo_cambio) *
+                              sign;
+                            return (
+                              <tr key={c.uuid} className="hover:bg-slate-50">
+                                <td className="px-3 py-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDesgloseOpen(false);
+                                      openCfdiDetail(c.uuid);
+                                    }}
+                                    className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                                  >
+                                    {c.serie}-{c.folio}
+                                  </button>
+                                </td>
+                                <td className="px-3 py-2">
+                                  {c.tipo === 'E' ? 'Nota crédito' : 'Ingreso'}
+                                </td>
+                                <td className="max-w-[200px] truncate px-3 py-2 text-slate-700">
+                                  {c.nombre_receptor}
+                                </td>
+                                <td className="px-3 py-2">{c.metodo_pago}</td>
+                                <td className="px-3 py-2 text-right font-semibold">
+                                  <Money value={neto} />
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             </div>

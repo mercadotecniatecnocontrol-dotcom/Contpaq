@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownAZ,
+  ArrowDownLeft,
+  ArrowUpRight,
   BarChart3,
   Briefcase,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   Eye,
@@ -84,6 +87,7 @@ export const IndicadoresPage: React.FC = () => {
     deleteCustomIndicator,
     addIndicatorGroup,
     openCfdiDetail,
+    navigate,
     showToast,
   } = useFiscal();
 
@@ -114,6 +118,10 @@ export const IndicadoresPage: React.FC = () => {
   const [soloIncidencias, setSoloIncidencias] = useState(false);
   const [grupoFiltro, setGrupoFiltro] = useState('ALL');
   const [sortBy, setSortBy] = useState<'incidencias' | 'az'>('incidencias');
+  const [layoutMode, setLayoutMode] = useState<'separados' | 'unificada'>('separados');
+  const [dirTab, setDirTab] = useState<'E' | 'R'>('E');
+  const [predefOpen, setPredefOpen] = useState(true);
+  const [customOpen, setCustomOpen] = useState(true);
   const [detailResult, setDetailResult] = useState<IndicadorResultado | null>(null);
 
   // Modales constructor y grupos
@@ -860,6 +868,27 @@ export const IndicadoresPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 font-semibold">
+              <button
+                type="button"
+                onClick={() => setLayoutMode('separados')}
+                className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                  layoutMode === 'separados' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Emitidos / Recibidos
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('unificada')}
+                className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                  layoutMode === 'unificada' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                Vista unificada
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setSoloIncidencias((v) => !v)}
@@ -869,7 +898,7 @@ export const IndicadoresPage: React.FC = () => {
                 }`}
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              Solo incidencias ({totalConIncidencias})
+              Mostrar solo incidencias ({totalConIncidencias})
             </button>
 
             <button
@@ -878,12 +907,298 @@ export const IndicadoresPage: React.FC = () => {
               className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <ArrowDownAZ className="h-3.5 w-3.5" />
-              {sortBy === 'az' ? 'Orden A–Z' : 'Más incidencias'}
+              {sortBy === 'az' ? 'Nombre A → Z' : 'Más incidencias'}
             </button>
           </div>
         </div>
 
-        {/* Lista / cuadrícula de indicadores */}
+        {/* Vista Separada (Acordeones Predefinidos Emitidos/Recibidos + Personalizados) vs Vista Unificada */}
+        {layoutMode === 'separados' ? (
+          <div className="space-y-4">
+            {/* Acordeón 1: Predefinidos (Emitidos vs Recibidos) */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                onClick={() => setPredefOpen((v) => !v)}
+                className="flex w-full items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-3.5 text-left hover:bg-slate-100/70 cursor-pointer"
+              >
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Indicadores predefinidos SAT
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Valida la consistencia de tus CFDIs Emitidos y Recibidos para detectar anomalías fiscales
+                  </p>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 text-slate-500 transition-transform ${
+                    predefOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {predefOpen && (
+                <div className="p-4 space-y-4">
+                  {/* Switch CFDI's Emitidos | CFDI's Recibidos */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setDirTab('E')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 cursor-pointer ${
+                          dirTab === 'E'
+                            ? 'bg-white text-blue-700 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        CFDIs Emitidos (
+                        {
+                          filtered.filter(
+                            (r) => r.indicador.es_predefinido && r.indicador.aplica_emitidos,
+                          ).length
+                        }
+                        )
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDirTab('R')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 cursor-pointer ${
+                          dirTab === 'R'
+                            ? 'bg-white text-blue-700 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <ArrowDownLeft className="h-3.5 w-3.5" />
+                        CFDIs Recibidos (
+                        {
+                          filtered.filter(
+                            (r) => r.indicador.es_predefinido && r.indicador.aplica_recibidos,
+                          ).length
+                        }
+                        )
+                      </button>
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const cfdiDirMap = new Map(
+                      db.cfdis
+                        .filter((c) => c.empresa_id === activeEmpresa.id)
+                        .map((c) => [c.uuid, c.direccion]),
+                    );
+                    const list = filtered.filter(
+                      (r) =>
+                        r.indicador.es_predefinido &&
+                        (dirTab === 'E'
+                          ? r.indicador.aplica_emitidos
+                          : r.indicador.aplica_recibidos),
+                    );
+
+                    if (list.length === 0) {
+                      return (
+                        <p className="py-6 text-center text-xs text-slate-500">
+                          No hay indicadores con incidencias en esta pestaña.
+                        </p>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {list.map((res) => {
+                          const uuidsPerDir = res.uuids_periodo.filter(
+                            (u) => cfdiDirMap.get(u) === dirTab,
+                          );
+                          const uuidsEjDir = res.uuids_ejercicio.filter(
+                            (u) => cfdiDirMap.get(u) === dirTab,
+                          );
+                          const hasAlert = uuidsEjDir.length > 0;
+
+                          return (
+                            <div
+                              key={`${dirTab}-${res.indicador.id}`}
+                              onClick={() => setDetailResult(res)}
+                              className={`card-interactive flex flex-col justify-between rounded-2xl border p-4 cursor-pointer ${
+                                hasAlert
+                                  ? 'border-amber-200 bg-amber-50/20 hover:border-amber-400'
+                                  : 'border-slate-200 bg-white hover:border-emerald-300'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <div
+                                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                                    hasAlert
+                                      ? 'bg-amber-100 text-amber-700'
+                                      : 'bg-emerald-50 text-emerald-600'
+                                  }`}
+                                >
+                                  {hasAlert ? (
+                                    <AlertTriangle className="h-4 w-4" />
+                                  ) : (
+                                    <CheckCircle2 className="h-4 w-4" />
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <h3 className="text-sm font-bold text-slate-900">
+                                    {res.indicador.nombre}
+                                  </h3>
+                                  <p className="mt-0.5 text-xs text-slate-500">
+                                    {res.indicador.descripcion}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={uuidsPerDir.length === 0}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigate(dirTab === 'E' ? 'emitidos' : 'recibidos', {
+                                        uuids: uuidsPerDir,
+                                        tituloFiltro: `${res.indicador.nombre} (${periodo})`,
+                                      });
+                                    }}
+                                    className={`rounded-lg border px-2.5 py-1 font-semibold tabular-nums ${
+                                      uuidsPerDir.length > 0
+                                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer'
+                                        : 'border-slate-200 bg-slate-50 text-slate-400 cursor-default'
+                                    }`}
+                                  >
+                                    {uuidsPerDir.length} Periodo
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={uuidsEjDir.length === 0}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigate(dirTab === 'E' ? 'emitidos' : 'recibidos', {
+                                        uuids: uuidsEjDir,
+                                        tituloFiltro: `${res.indicador.nombre} (${selectedYear})`,
+                                      });
+                                    }}
+                                    className={`rounded-lg border px-2.5 py-1 font-semibold tabular-nums ${
+                                      uuidsEjDir.length > 0
+                                        ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 cursor-pointer'
+                                        : 'border-slate-200 bg-slate-50 text-slate-400 cursor-default'
+                                    }`}
+                                  >
+                                    {uuidsEjDir.length} Ejercicio
+                                  </button>
+                                </div>
+                                <span className="text-xs font-semibold text-blue-600">
+                                  Abrir detalle →
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+
+            {/* Acordeón 2: Indicadores Personalizados */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                onClick={() => setCustomOpen((v) => !v)}
+                className="flex w-full items-center justify-between border-b border-slate-100 bg-slate-50/80 px-5 py-3.5 text-left hover:bg-slate-100/70 cursor-pointer"
+              >
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Indicadores personalizados (
+                    {filtered.filter((r) => !r.indicador.es_predefinido).length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Reglas creadas a la medida desde el constructor de consultas o con IA
+                  </p>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 text-slate-500 transition-transform ${
+                    customOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {customOpen && (
+                <div className="p-4">
+                  {filtered.filter((r) => !r.indicador.es_predefinido).length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center">
+                      <Sparkles className="h-8 w-8 text-blue-500" />
+                      <p className="mt-2 text-sm font-semibold text-slate-800">
+                        Aún no hay indicadores personalizados
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Crea el primero desde el constructor de consultas o descríbelo con IA.
+                      </p>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setBuilderOpen(true)}
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Crear indicador con IA
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {filtered
+                        .filter((r) => !r.indicador.es_predefinido)
+                        .map((res) => (
+                          <div
+                            key={res.indicador.id}
+                            onClick={() => setDetailResult(res)}
+                            className="card-interactive flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 hover:border-blue-300 cursor-pointer"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <h3 className="text-sm font-bold text-slate-900">
+                                    {res.indicador.nombre}
+                                  </h3>
+                                  {res.indicador.creado_con_ia && (
+                                    <StatusBadge variant="info">IA</StatusBadge>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-xs text-slate-500">
+                                  {res.indicador.descripcion}
+                                </p>
+                              </div>
+                              {!isReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    deleteCustomIndicator(res.indicador.id);
+                                  }}
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                              <span className="font-semibold text-slate-700">
+                                {res.conteo_periodo} Periodo · {res.conteo_ejercicio} Ejercicio
+                              </span>
+                              <span className="font-semibold text-blue-600">Abrir detalle →</span>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+        /* Lista / cuadrícula de indicadores (Vista unificada) */
         <div className="stagger-grid grid grid-cols-1 gap-3 md:grid-cols-2">
           {filtered.map((res) => {
             const hasAlert = res.conteo_ejercicio > 0;
@@ -975,6 +1290,7 @@ export const IndicadoresPage: React.FC = () => {
             );
           })}
         </div>
+        )}
 
         {/* Modal Drill-down de UUIDs del indicador */}
         {detailResult && (

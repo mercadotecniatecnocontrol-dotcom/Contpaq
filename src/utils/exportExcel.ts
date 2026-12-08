@@ -10,11 +10,12 @@ export function exportToExcel<T extends Record<string, unknown>>(
 ): void {
   const rawRows: Record<string, unknown>[] =
     rows.length > 0 ? rows : [{ Aviso: 'Sin registros con los filtros actuales' }];
-  // Neutralizar Excel / CSV Formula Injection (=, +, -, @) en cada celda exportada
+  // Neutralizar Excel / CSV Formula Injection (=, +, -, @, |) tanto en encabezados como en valores
   const safeRows: Record<string, unknown>[] = rawRows.map((row) => {
     const cleanRow: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(row)) {
-      cleanRow[k] = sanitizeExcelCell(v);
+      const safeKey = String(sanitizeExcelCell(k));
+      cleanRow[safeKey] = sanitizeExcelCell(v);
     }
     return cleanRow;
   });
@@ -29,8 +30,14 @@ export function exportToExcel<T extends Record<string, unknown>>(
     return { wch: Math.min(Math.max(maxLen + 3, 12), 45) };
   });
 
+  const safeSheetName =
+    sheetName
+      .replace(/[:\\/?*[\]]/g, '_')
+      .trim()
+      .slice(0, 31) || 'Datos';
+
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
+  XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName);
   const safeBase = sanitizeFileName(fileName);
   const cleanName = safeBase.endsWith('.xlsx') ? safeBase : `${safeBase}.xlsx`;
   XLSX.writeFile(workbook, cleanName);
@@ -73,9 +80,9 @@ export function downloadSingleCfdiXml(cfdi: Cfdi, conceptos: CfdiConcepto[]): vo
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${cfdi.uuid}.xml`;
+  a.download = sanitizeFileName(`${cfdi.uuid}.xml`);
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // Genera un archivo .zip real con cada CFDI en su archivo <UUID>.xml
@@ -88,13 +95,14 @@ export async function downloadMultipleCfdisBundle(
   for (const c of cfdis) {
     const cConceptos = allConceptos.filter((item) => item.uuid === c.uuid);
     const folder = c.direccion === 'E' ? 'emitidos' : 'recibidos';
-    zip.file(`${folder}/${c.uuid}.xml`, buildCfdiXmlString(c, cConceptos));
+    zip.file(`${folder}/${sanitizeFileName(`${c.uuid}.xml`)}`, buildCfdiXmlString(c, cConceptos));
   }
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = bundleName.endsWith('.zip') ? bundleName : `${bundleName}.zip`;
+  const safeBundle = sanitizeFileName(bundleName);
+  a.download = safeBundle.endsWith('.zip') ? safeBundle : `${safeBundle}.zip`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

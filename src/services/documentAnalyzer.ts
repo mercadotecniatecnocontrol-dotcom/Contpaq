@@ -32,6 +32,7 @@ import { parseCfdiXml } from '../utils/xmlParser';
 import {
   assertSafeXml,
   isSafeZipEntryPath,
+  MAX_XML_BYTES,
   MAX_ZIP_ENTRIES,
   MAX_ZIP_UNCOMPRESSED_BYTES,
   safeJsonParse,
@@ -1364,6 +1365,23 @@ export async function analyzeDocumentInput(
         const baseName = entry.name.split('/').pop() || entry.name;
         const entryFmt = detectFormat(baseName);
         if (entryFmt === 'xml') {
+          const hintedBytes = (
+            entry as unknown as { _data?: { uncompressedSize?: number } }
+          )._data?.uncompressedSize;
+          if (typeof hintedBytes === 'number' && hintedBytes > 0) {
+            if (hintedBytes > MAX_XML_BYTES) {
+              invalidXmls++;
+              findings.push(
+                `XML rechazado dentro del ZIP (${baseName}): excede el límite seguro de 5 MB.`,
+              );
+              continue;
+            }
+            if (uncompressedBytes + hintedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+              throw new Error(
+                'El contenido descomprimido del ZIP excede el límite seguro de 50 MB (protección anti ZIP-Bomb).',
+              );
+            }
+          }
           const xmlStr = await entry.async('string');
           uncompressedBytes += xmlStr.length;
           if (uncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
@@ -1759,6 +1777,14 @@ export async function analyzeUploadedFile(
   state: FiscalDatabaseState,
   empresa: Empresa,
 ): Promise<AnalyzedDocument> {
+  const preCheck = validateFileUpload(file.name, file.size);
+  if (!preCheck.ok) {
+    return analyzeDocumentInput(
+      { fileName: file.name, sizeBytes: file.size, textContent: '' },
+      state,
+      empresa,
+    );
+  }
   const format = detectFormat(file.name);
   if (format === 'xml' || format === 'csv' || format === 'text' || format === 'json') {
     const textContent = await file.text();

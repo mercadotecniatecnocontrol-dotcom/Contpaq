@@ -113,6 +113,27 @@ export interface Cfdi {
   iva_retenido: number;
   isr_retenido: number;
   ieps: number;
+  // Desglose opcional por tasa en MXN (CFDI 4.0 / 3.3)
+  base_iva_16?: number;
+  base_iva_8?: number;
+  base_iva_0?: number;
+  base_iva_exento?: number;
+  iva_16?: number;
+  iva_8?: number;
+  ieps_retenido?: number;
+  isr_trasladado?: number;
+  // Atributos extendidos del comprobante XML
+  lugar_expedicion?: string;
+  no_certificado?: string;
+  condiciones_pago?: string;
+  exportacion?: string;
+  periodicidad?: string;
+  domicilio_fiscal_receptor?: string;
+  // Metadatos del trámite de cancelación ante el SAT
+  estatus_proceso_cancelacion?: string | null;
+  fecha_solicitud_cancelacion?: string | null;
+  motivo_cancelacion?: string | null;
+  folio_sustitucion?: string | null;
   estatus_sat: EstatusSat;
   fecha_cancelacion: string | null;
   xml_path: string;
@@ -344,8 +365,9 @@ export interface ConsumoEmpresa {
 export interface ListaEfosEntry {
   rfc: string;
   razon_social: string;
-  situacion: 'Presunto' | 'Definitivo' | 'Desvirtuado';
+  situacion: 'Presunto' | 'Definitivo' | 'Desvirtuado' | 'No Desvirtuado (49 Bis)';
   fecha_publicacion: string;
+  supuesto?: '69-B' | '49-Bis';
 }
 
 // Rutas exactas del inventario (17 apartados)
@@ -374,6 +396,9 @@ export interface PreferenciasNotificacion {
   indicador_incidencia: boolean;
   opinion_negativa: boolean;
   efirma_vencimiento: boolean;
+  canal_portal?: boolean;
+  canal_email?: boolean;
+  correo_destino?: string;
 }
 
 export interface FiscalDatabaseState {

@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { basicNormalize, fuzzyWordMatch } from './nluEngine';
 import { formatMoney } from '../utils/format';
+import { MAX_ZIP_ENTRIES, MAX_ZIP_UNCOMPRESSED_BYTES } from '../utils/security';
 
 export interface LabeledAmount {
   label: string;
@@ -110,18 +111,36 @@ function decodeXmlEntities(str: string): string {
 // EXTRACTORES NATIVOS DE MICROSOFT WORD (.docx) Y POWERPOINT (.pptx)
 // =========================================================================
 
+const MAX_OFFICE_ENTRY_BYTES = 12 * 1024 * 1024; // 12 MB por XML interno de Office
+
+async function readSafeOfficeXml(entry: JSZip.JSZipObject, label: string): Promise<string> {
+  const hinted = (entry as unknown as { _data?: { uncompressedSize?: number } })._data
+    ?.uncompressedSize;
+  if (typeof hinted === 'number' && hinted > MAX_OFFICE_ENTRY_BYTES) {
+    throw new Error(`El contenido interno (${label}) excede el límite seguro de descompresión.`);
+  }
+  const xml = await entry.async('string');
+  if (xml.length > MAX_OFFICE_ENTRY_BYTES) {
+    throw new Error(`El contenido interno (${label}) excede el límite seguro de descompresión.`);
+  }
+  return xml;
+}
+
 export async function extractDocxContent(buffer: ArrayBuffer): Promise<{
   text: string;
   headings: string[];
   tables: Array<{ headers: string[]; rows: string[][] }>;
 }> {
   const zip = await JSZip.loadAsync(buffer);
+  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES) {
+    throw new Error('El archivo .docx supera el número máximo seguro de entradas internas.');
+  }
   const docFile = zip.file('word/document.xml');
   if (!docFile) {
     throw new Error('El archivo .docx no contiene word/document.xml válido.');
   }
 
-  const xml = await docFile.async('string');
+  const xml = await readSafeOfficeXml(docFile, 'word/document.xml');
   const headings: string[] = [];
   const paragraphs: string[] = [];
   const tables: Array<{ headers: string[]; rows: string[][] }> = [];
@@ -167,7 +186,7 @@ export async function extractDocxContent(buffer: ArrayBuffer): Promise<{
   const headerEntries = Object.keys(zip.files).filter((k) => /^word\/header\d*\.xml$/i.test(k));
   const headerLines: string[] = [];
   for (const hk of headerEntries.slice(0, 2)) {
-    const hXml = await zip.file(hk)!.async('string');
+    const hXml = await readSafeOfficeXml(zip.file(hk)!, hk);
     const hText = Array.from(hXml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi))
       .map((m) => decodeXmlEntities(m[1]))
       .join(' ')
@@ -192,6 +211,9 @@ export async function extractPptxContent(buffer: ArrayBuffer): Promise<{
   slideTitles: string[];
 }> {
   const zip = await JSZip.loadAsync(buffer);
+  if (Object.keys(zip.files).length > MAX_ZIP_ENTRIES) {
+    throw new Error('El archivo .pptx supera el número máximo seguro de entradas internas.');
+  }
   const slideKeys = Object.keys(zip.files)
     .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
     .sort((a, b) => {
@@ -202,9 +224,15 @@ export async function extractPptxContent(buffer: ArrayBuffer): Promise<{
 
   const slideBlocks: string[] = [];
   const slideTitles: string[] = [];
+  let totalUncompressed = 0;
+  const maxSlides = Math.min(slideKeys.length, 150);
 
-  for (let i = 0; i < slideKeys.length; i++) {
-    const xml = await zip.file(slideKeys[i])!.async('string');
+  for (let i = 0; i < maxSlides; i++) {
+    const xml = await readSafeOfficeXml(zip.file(slideKeys[i])!, slideKeys[i]);
+    totalUncompressed += xml.length;
+    if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('El archivo .pptx excede el límite seguro de descompresión (50 MB).');
+    }
     const pMatches = xml.match(/<a:p\b[\s\S]*?<\/a:p>/gi) || [];
     const lines = pMatches
       .map((p) =>

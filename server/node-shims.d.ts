@@ -4,6 +4,8 @@
 interface Buffer extends Uint8Array<ArrayBuffer> {
   toString(encoding?: 'utf-8' | 'utf8' | 'hex' | 'base64' | 'base64url' | 'ascii' | 'latin1'): string;
   slice(start?: number, end?: number): Buffer;
+  subarray(begin?: number, end?: number): Buffer;
+  indexOf(value: string | number | Uint8Array, byteOffset?: number): number;
 }
 
 declare var Buffer: {
@@ -14,6 +16,7 @@ declare var Buffer: {
 };
 
 declare var process: {
+  readonly pid: number;
   cwd(): string;
   env: Record<string, string | undefined>;
   exit(code?: number): never;
@@ -30,11 +33,13 @@ declare module 'http' {
     on(event: 'data', listener: (chunk: Buffer) => void): this;
     on(event: 'end', listener: () => void): this;
     on(event: 'error', listener: (err: Error) => void): this;
+    resume(): this;
     destroy(): void;
   }
 
   export interface ServerResponse {
     statusCode: number;
+    readonly headersSent: boolean;
     setHeader(name: string, value: number | string | readonly string[]): this;
     getHeader(name: string): number | string | string[] | undefined;
     end(chunk?: string | Buffer): this;
@@ -65,11 +70,13 @@ declare module 'node:http' {
     on(event: 'data', listener: (chunk: Buffer) => void): this;
     on(event: 'end', listener: () => void): this;
     on(event: 'error', listener: (err: Error) => void): this;
+    resume(): this;
     destroy(): void;
   }
 
   export interface ServerResponse {
     statusCode: number;
+    readonly headersSent: boolean;
     setHeader(name: string, value: number | string | readonly string[]): this;
     getHeader(name: string): number | string | string[] | undefined;
     end(chunk?: string | Buffer): this;

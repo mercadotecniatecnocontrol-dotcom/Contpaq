@@ -32,6 +32,7 @@ import type {
 import type { AnalyzedDocument } from '../services/documentAnalyzer';
 import { daysUntil } from '../utils/format';
 import {
+  safeJsonParse,
   sanitizeEmailInput,
   sanitizeFileName,
   sanitizeRfcInput,
@@ -66,6 +67,10 @@ export interface RouteFilterPreset {
   estatus?: 'todos' | 'vigente' | 'cancelado' | 'en_cancelacion';
   tipo?: 'ALL' | 'I' | 'E' | 'P' | 'N' | 'T';
   periodo?: string;
+  search?: string;
+  soloConAlertas?: boolean;
+  uuids?: string[];
+  tituloFiltro?: string;
 }
 
 export interface SimulatedUserProfile {
@@ -316,7 +321,12 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [notifPrefs, setNotifPrefs] = useState<PreferenciasNotificacion>(() => {
     try {
       const raw = localStorage.getItem(PREFS_NOTIF_KEY);
-      return raw ? { ...DEFAULT_NOTIF_PREFS, ...JSON.parse(raw) } : DEFAULT_NOTIF_PREFS;
+      if (!raw) return DEFAULT_NOTIF_PREFS;
+      const parsed = safeJsonParse<Partial<PreferenciasNotificacion>>(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { ...DEFAULT_NOTIF_PREFS, ...parsed };
+      }
+      return DEFAULT_NOTIF_PREFS;
     } catch {
       return DEFAULT_NOTIF_PREFS;
     }
@@ -376,6 +386,11 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (res.unauthorized) {
       setDb(createEmptyFiscalState());
       setAuthUser(null);
+      setAssistantMessages([]);
+      setAssistantMemory({});
+      setAttachedDocs([]);
+      setSelectedCfdiUuid(null);
+      setPdfCfdiUuid(null);
       setDataLoading(false);
       setAuthNotice('Tu sesión expiró. Inicia sesión nuevamente para continuar.');
       return;
@@ -414,6 +429,11 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (res.unauthorized) {
         setDb(createEmptyFiscalState());
         setAuthUser(null);
+        setAssistantMessages([]);
+        setAssistantMemory({});
+        setAttachedDocs([]);
+        setSelectedCfdiUuid(null);
+        setPdfCfdiUuid(null);
         setDataLoading(false);
         setAuthNotice('Tu sesión expiró. Inicia sesión nuevamente para continuar.');
         return;
@@ -638,6 +658,13 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const selectEmpresa = useCallback(
     (empresaId: string) => {
+      if (empresaId !== activeEmpresaId) {
+        setSelectedCfdiUuid(null);
+        setPdfCfdiUuid(null);
+        setAssistantMessages([]);
+        setAssistantMemory({});
+        setAttachedDocs([]);
+      }
       setActiveEmpresaId(empresaId);
       localStorage.setItem(PREFS_EMPRESA_KEY, empresaId);
       updateDb((prev) => ({
@@ -649,7 +676,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const emp = db.empresas.find((e) => e.id === empresaId);
       if (emp) showToast(`Empresa activa: ${emp.razon_social}`);
     },
-    [db.empresas, showToast, updateDb],
+    [activeEmpresaId, db.empresas, showToast, updateDb],
   );
 
   const toggleFavorita = useCallback(
@@ -1380,58 +1407,63 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setAssistantThinking(true);
       incrementAiQueries();
 
-      let newlyAnalyzed: AnalyzedDocument[] = [];
-      let nextContextDocs = attachedDocs;
+      try {
+        let newlyAnalyzed: AnalyzedDocument[] = [];
+        let nextContextDocs = attachedDocs;
 
-      if (fileList.length > 0) {
-        const { analyzeUploadedFile } = await import('../services/documentAnalyzer');
-        newlyAnalyzed = await Promise.all(
-          fileList.map((f) => analyzeUploadedFile(f, db, activeEmpresa)),
+        if (fileList.length > 0) {
+          const { analyzeUploadedFile } = await import('../services/documentAnalyzer');
+          newlyAnalyzed = await Promise.all(
+            fileList.map((f) => analyzeUploadedFile(f, db, activeEmpresa)),
+          );
+          // Acumular documentos en el contexto de la sesión (reemplazando solo si tienen el mismo nombre exacto)
+          const newNames = new Set(newlyAnalyzed.map((d) => d.fileName.toLowerCase()));
+          nextContextDocs = [
+            ...attachedDocs.filter((d) => !newNames.has(d.fileName.toLowerCase())),
+            ...newlyAnalyzed,
+          ];
+          setAttachedDocs(nextContextDocs);
+        } else {
+          // Pausa breve para retroalimentación natural en tiempo real
+          await new Promise((r) => window.setTimeout(r, 280));
+        }
+
+        const { runAssistantQuery } = await import('../services/assistantEngine');
+        const { message: reply, nextMemory } = runAssistantQuery(
+          effectivePrompt,
+          db,
+          activeEmpresa,
+          ocultarMontos,
+          {
+            userName: currentUser.nombre,
+            currentRoute: activeRoute,
+            previousRoute,
+            attachmentName: fileList[0]?.name,
+            attachedDocs: nextContextDocs,
+            newlyAttachedDocs: newlyAnalyzed,
+            memory: assistantMemory,
+          },
         );
-        // Acumular documentos en el contexto de la sesión (reemplazando solo si tienen el mismo nombre exacto)
-        const newNames = new Set(newlyAnalyzed.map((d) => d.fileName.toLowerCase()));
-        nextContextDocs = [
-          ...attachedDocs.filter((d) => !newNames.has(d.fileName.toLowerCase())),
-          ...newlyAnalyzed,
-        ];
-        setAttachedDocs(nextContextDocs);
-      } else {
-        // Pausa breve para retroalimentación natural en tiempo real
-        await new Promise((r) => window.setTimeout(r, 280));
+
+        if (reply.securityBlocked) {
+          updateDb((prev) => ({
+            ...prev,
+            bitacora: addBitacora(
+              prev,
+              'Intento bloqueado (Seguridad)',
+              'Asistente Tecno',
+              `Firewall de entrada bloqueó una consulta con patrón sospechoso en ${activeEmpresa.rfc}.`,
+            ),
+          }));
+        }
+
+        setAssistantMemory(nextMemory);
+        setAssistantMessages((prev) => [...prev, reply]);
+      } catch {
+        showToast('No fue posible procesar el documento o la consulta en este momento.');
+      } finally {
+        setAssistantThinking(false);
       }
-
-      const { runAssistantQuery } = await import('../services/assistantEngine');
-      const { message: reply, nextMemory } = runAssistantQuery(
-        effectivePrompt,
-        db,
-        activeEmpresa,
-        ocultarMontos,
-        {
-          userName: currentUser.nombre,
-          currentRoute: activeRoute,
-          previousRoute,
-          attachmentName: fileList[0]?.name,
-          attachedDocs: nextContextDocs,
-          newlyAttachedDocs: newlyAnalyzed,
-          memory: assistantMemory,
-        },
-      );
-
-      if (reply.securityBlocked) {
-        updateDb((prev) => ({
-          ...prev,
-          bitacora: addBitacora(
-            prev,
-            'Intento bloqueado (Seguridad)',
-            'Asistente Tecno',
-            `Firewall de entrada bloqueó una consulta con patrón sospechoso en ${activeEmpresa.rfc}.`,
-          ),
-        }));
-      }
-
-      setAssistantMemory(nextMemory);
-      setAssistantMessages((prev) => [...prev, reply]);
-      setAssistantThinking(false);
     },
     [
       activeEmpresa,
@@ -1443,6 +1475,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       incrementAiQueries,
       ocultarMontos,
       previousRoute,
+      showToast,
       updateDb,
     ],
   );
@@ -1451,7 +1484,13 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (targetRoute?: FiscalRoute) => {
       const { PAGE_GUIDE_CATALOG } = await import('../services/pageGuideEngine');
       const routeToExplain = targetRoute || activeRoute;
-      const guide = PAGE_GUIDE_CATALOG[routeToExplain] || PAGE_GUIDE_CATALOG.dashboard;
+      const guide = Object.prototype.hasOwnProperty.call(PAGE_GUIDE_CATALOG, routeToExplain)
+        ? PAGE_GUIDE_CATALOG[routeToExplain]
+        : PAGE_GUIDE_CATALOG.dashboard;
+      if (!canAccessRoute(currentUser.rol, guide.route)) {
+        showToast('Tu rol actual no tiene permisos para consultar esa sección.');
+        return;
+      }
       if (activeRoute !== 'asistente') {
         setFloatingAssistantOpen(true);
       }
@@ -1459,7 +1498,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         `Explícame la página de ${guide.nombreCorto}, todas sus secciones, sus rutas conectadas y dudas frecuentes`,
       );
     },
-    [activeRoute, sendAssistantMessage],
+    [activeRoute, currentUser.rol, sendAssistantMessage, showToast],
   );
 
   const removeAttachedDoc = useCallback((docId: string) => {

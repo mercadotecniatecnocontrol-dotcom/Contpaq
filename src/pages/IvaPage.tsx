@@ -3,16 +3,20 @@ import { ChevronDown, Download, Eye, FileSpreadsheet, Info, Search, X } from 'lu
 import { useFiscal } from '../context/FiscalContext';
 import {
   getCedulaIvaPeriodo,
+  getDesglosePorTipoDocumentoIva,
   getIvaFlujoPeriodo,
+  getMatrizAnualIva,
   type IvaDetalleRow,
 } from '../services/fiscalCalculations';
 import {
+  CATALOGO_TIPO_CFDI,
   formatShortDate,
   getAvailableYears,
   getMesesForYear,
   shortUuid,
 } from '../utils/format';
 import { exportToExcel } from '../utils/exportExcel';
+import { safeJsonParse } from '../utils/security';
 import { Money } from '../components/shared/Money';
 import { RoleGuard } from '../components/shared/RoleGuard';
 import { ColumnConfigMenu, type ColumnOption } from '../components/shared/ColumnConfigMenu';
@@ -22,15 +26,46 @@ const IVA_COLUMNS: ColumnOption[] = [
   { key: 'incluir', label: 'Incluir', locked: true },
   { key: 'uuid', label: 'UUID', locked: true },
   { key: 'fecha_fiscal', label: 'Fecha fiscal' },
-  { key: 'fecha_emision', label: 'Fecha emisión' },
-  { key: 'serie_folio', label: 'Serie / Folio' },
-  { key: 'rfc', label: 'RFC' },
-  { key: 'metodo', label: 'Método / Flujo' },
-  { key: 'base', label: 'Base MXN' },
-  { key: 'iva', label: 'IVA MXN' },
+  { key: 'fecha_emision', label: 'Fecha de emisión' },
+  { key: 'serie', label: 'Serie' },
+  { key: 'folio', label: 'Folio' },
+  { key: 'rfc', label: 'RFC contraparte' },
+  { key: 'contraparte', label: 'Receptor / Emisor' },
+  { key: 'tipo_comprobante', label: 'Tipo de comprobante' },
+  { key: 'metodo', label: 'Método de pago' },
+  { key: 'forma_pago', label: 'Forma de pago' },
+  { key: 'base16', label: 'Base IVA 16%' },
+  { key: 'base8', label: 'Base IVA 8%' },
+  { key: 'base0', label: 'Base IVA 0%' },
+  { key: 'baseExento', label: 'Base IVA exento' },
+  { key: 'iva16', label: 'IVA 16%' },
+  { key: 'iva8', label: 'IVA 8%' },
+  { key: 'iva', label: 'IVA Total' },
+  { key: 'ret_iva', label: 'Retenciones IVA' },
+  { key: 'ret_isr', label: 'Retenciones ISR' },
+  { key: 'fecha_pago', label: 'Fecha Pago' },
 ];
 
-const DEFAULT_IVA_COLS = IVA_COLUMNS.map((c) => c.key);
+const DEFAULT_IVA_COLS = [
+  'incluir',
+  'uuid',
+  'fecha_fiscal',
+  'serie',
+  'folio',
+  'rfc',
+  'contraparte',
+  'tipo_comprobante',
+  'metodo',
+  'forma_pago',
+  'base16',
+  'base8',
+  'base0',
+  'baseExento',
+  'iva16',
+  'iva',
+  'ret_iva',
+  'fecha_pago',
+];
 
 export const IvaPage: React.FC = () => {
   const {
@@ -58,12 +93,24 @@ export const IvaPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [visibleCols, setVisibleCols] = useState<string[]>(() => {
     try {
-      const saved = localStorage.getItem('tecnocontrol_cols_iva');
-      return saved ? JSON.parse(saved) : DEFAULT_IVA_COLS;
+      const saved = localStorage.getItem('tecnocontrol_cols_iva_v2');
+      if (!saved) return DEFAULT_IVA_COLS;
+      const parsed = safeJsonParse<unknown>(saved);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length > 0 &&
+        parsed.every((item): item is string => typeof item === 'string')
+      ) {
+        return parsed;
+      }
+      return DEFAULT_IVA_COLS;
     } catch {
       return DEFAULT_IVA_COLS;
     }
   });
+  const [matrizTab, setMatrizTab] = useState<'trasladado' | 'acreditable' | 'determinacion'>(
+    'determinacion',
+  );
 
   // Modal de motivo al excluir un CFDI
   const [pendingToggleRow, setPendingToggleRow] = useState<IvaDetalleRow | null>(null);
@@ -108,6 +155,16 @@ export const IvaPage: React.FC = () => {
     setOpenAcc((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const sourceRows = tab === 'trasladado' ? ivaData.trasladadoRows : ivaData.acreditableRows;
+
+  const desgloseTipoDoc = useMemo(
+    () => getDesglosePorTipoDocumentoIva(sourceRows),
+    [sourceRows],
+  );
+
+  const matrizAnual = useMemo(
+    () => getMatrizAnualIva(db, activeEmpresa.id, selectedYear),
+    [db, activeEmpresa.id, selectedYear],
+  );
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -261,14 +318,62 @@ export const IvaPage: React.FC = () => {
         Folio: r.cfdi.folio,
         RFC: tab === 'trasladado' ? r.cfdi.rfc_receptor : r.cfdi.rfc_emisor,
         Contraparte: tab === 'trasladado' ? r.cfdi.nombre_receptor : r.cfdi.nombre_emisor,
+        'Tipo comprobante': CATALOGO_TIPO_CFDI[r.cfdi.tipo] || r.cfdi.tipo,
         Método: r.cfdi.metodo_pago,
+        'Forma pago': r.cfdi.forma_pago,
         Proporción: `${Math.round(r.proporcion * 100)}%`,
-        Base: r.base,
-        IVA: r.iva,
+        'Base IVA 16%': r.base16,
+        'Base IVA 8%': r.base8,
+        'Base IVA 0%': r.base0,
+        'Base IVA exento': r.baseExento,
+        'IVA 16%': r.iva16,
+        'IVA 8%': r.iva8,
+        'IVA Total': r.iva,
+        'Retenciones IVA': r.iva_retenido,
+        'Retenciones ISR': r.isr_retenido,
+        'Fecha Pago': r.fecha_pago,
         Motivo: r.motivo_exclusion || '',
       })),
       `IVA_${tab}_${periodo}_${activeEmpresa.rfc}`,
       `IVA_${tab}`,
+    );
+  };
+
+  const handleExportMatrizAnual = () => {
+    if (matrizTab === 'determinacion') {
+      exportToExcel(
+        [...matrizAnual.determinacion, matrizAnual.determinacionTotales].map((r) => ({
+          Mes: r.mesLargo,
+          'IVA trasladado': r.ivaTrasladado,
+          'IVA acreditable': r.ivaAcreditable,
+          'Retenciones IVA': r.ivaRetenido,
+          'IVA a cargo': r.ivaACargo,
+          'IVA a favor': r.ivaAFavor,
+        })),
+        `Matriz_Anual_IVA_Determinacion_${selectedYear}_${activeEmpresa.rfc}`,
+        `IVA_Anual_${selectedYear}`,
+      );
+      return;
+    }
+    const rows =
+      matrizTab === 'trasladado'
+        ? [...matrizAnual.trasladado, matrizAnual.trasladadoTotales]
+        : [...matrizAnual.acreditable, matrizAnual.acreditableTotales];
+    exportToExcel(
+      rows.map((r) => ({
+        Mes: r.mesLargo,
+        'Conteo CFDIs': r.conteoCfdis,
+        'Base 16%': r.base16,
+        'Base 8%': r.base8,
+        'Base 0%': r.base0,
+        'Base exento': r.baseExento,
+        'IVA 16%': r.iva16,
+        'IVA 8%': r.iva8,
+        'IVA Total': r.ivaTotal,
+        Retenciones: r.retenciones,
+      })),
+      `Matriz_Anual_IVA_${matrizTab}_${selectedYear}_${activeEmpresa.rfc}`,
+      `IVA_${matrizTab}_${selectedYear}`,
     );
   };
 
@@ -658,6 +763,286 @@ export const IvaPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Matriz Anual Ene–Dic: IVA en base a pagos y cobros */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                IVA en base a pagos y cobros — Matriz anual {selectedYear}
+              </h2>
+              <p className="text-xs text-slate-500">
+                Papel de trabajo mensual Enero–Diciembre con totales anuales (clic en un mes para abrir su detalle)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+                {(
+                  [
+                    ['determinacion', 'Determinación neta'],
+                    ['trasladado', 'IVA trasladado'],
+                    ['acreditable', 'IVA acreditable'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setMatrizTab(k)}
+                    className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                      matrizTab === k ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleExportMatrizAnual}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Exportar matriz XLS
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            {matrizTab === 'determinacion' ? (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-3.5 py-2.5 font-semibold">Mes</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">IVA trasladado</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">IVA acreditable</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">Retenciones de IVA</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">IVA a cargo</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">IVA a favor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {matrizAnual.determinacion.map((m) => {
+                    const isCurrent = m.periodo === periodo;
+                    return (
+                      <tr
+                        key={m.periodo}
+                        onClick={() => setPeriodo(m.periodo)}
+                        className={`cursor-pointer transition-colors ${
+                          isCurrent ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="px-3.5 py-2 text-slate-800">{m.mesLargo}</td>
+                        <td className="px-3.5 py-2 text-right text-slate-700">
+                          <Money value={m.ivaTrasladado} />
+                        </td>
+                        <td className="px-3.5 py-2 text-right text-emerald-700">
+                          <Money value={m.ivaAcreditable} />
+                        </td>
+                        <td className="px-3.5 py-2 text-right text-slate-600">
+                          <Money value={m.ivaRetenido} />
+                        </td>
+                        <td className="px-3.5 py-2 text-right font-semibold text-blue-900">
+                          <Money value={m.ivaACargo} />
+                        </td>
+                        <td className="px-3.5 py-2 text-right font-semibold text-emerald-700">
+                          <Money value={m.ivaAFavor} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-t-2 border-slate-300 bg-slate-100/90 font-bold text-slate-900">
+                    <td className="px-3.5 py-2.5">Totales {selectedYear}</td>
+                    <td className="px-3.5 py-2.5 text-right">
+                      <Money value={matrizAnual.determinacionTotales.ivaTrasladado} />
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right text-emerald-800">
+                      <Money value={matrizAnual.determinacionTotales.ivaAcreditable} />
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right">
+                      <Money value={matrizAnual.determinacionTotales.ivaRetenido} />
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right text-blue-950">
+                      <Money value={matrizAnual.determinacionTotales.ivaACargo} />
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right text-emerald-800">
+                      <Money value={matrizAnual.determinacionTotales.ivaAFavor} />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5 font-semibold">Mes</th>
+                    <th className="px-3 py-2.5 text-center font-semibold">CFDIs</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Base 16%</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Base 8%</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Base 0%</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Base exento</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">IVA 16%</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">IVA 8%</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">IVA total</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Retenciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(matrizTab === 'trasladado' ? matrizAnual.trasladado : matrizAnual.acreditable).map(
+                    (m) => {
+                      const isCurrent = m.periodo === periodo;
+                      return (
+                        <tr
+                          key={m.periodo}
+                          onClick={() => {
+                            setPeriodo(m.periodo);
+                            setTab(matrizTab === 'trasladado' ? 'trasladado' : 'acreditable');
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isCurrent ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="px-3 py-2 text-slate-800">{m.mesLargo}</td>
+                          <td className="px-3 py-2 text-center tabular-nums text-slate-600">
+                            {m.conteoCfdis}
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-700">
+                            <Money value={m.base16} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            <Money value={m.base8} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            <Money value={m.base0} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            <Money value={m.baseExento} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-700">
+                            <Money value={m.iva16} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            <Money value={m.iva8} />
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                            <Money value={m.ivaTotal} />
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-600">
+                            <Money value={m.retenciones} />
+                          </td>
+                        </tr>
+                      );
+                    },
+                  )}
+                  {(() => {
+                    const tot =
+                      matrizTab === 'trasladado'
+                        ? matrizAnual.trasladadoTotales
+                        : matrizAnual.acreditableTotales;
+                    return (
+                      <tr className="border-t-2 border-slate-300 bg-slate-100/90 font-bold text-slate-900">
+                        <td className="px-3 py-2.5">Totales {selectedYear}</td>
+                        <td className="px-3 py-2.5 text-center">{tot.conteoCfdis}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.base16} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.base8} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.base0} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.baseExento} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.iva16} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.iva8} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-blue-950">
+                          <Money value={tot.ivaTotal} />
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Money value={tot.retenciones} />
+                        </td>
+                      </tr>
+                    );
+                  })()}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        {/* Desglose IVA agrupado por Tipo de Documento */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Desglose {tab === 'trasladado' ? 'IVA trasladado' : 'IVA acreditable'} por tipo de documento ({periodo})
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3.5 py-2.5 font-semibold">Tipo de documento</th>
+                  <th className="px-3.5 py-2.5 text-center font-semibold">No. CFDIs</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Base IVA 16%</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Base IVA 8%</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Base IVA 0%</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Base exento</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">
+                    {tab === 'trasladado' ? 'IVA trasladado' : 'IVA acreditable'}
+                  </th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Retenciones IVA</th>
+                  <th className="px-3.5 py-2.5 text-right font-semibold">Retenciones ISR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {desgloseTipoDoc.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-6 text-center text-slate-500">
+                      Sin documentos activos en este periodo.
+                    </td>
+                  </tr>
+                ) : (
+                  desgloseTipoDoc.map((d) => (
+                    <tr key={d.tipoDocumento} className="hover:bg-slate-50/70">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-800">
+                        {d.tipoDocumento}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center font-mono-code text-slate-600">
+                        {d.count}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-700">
+                        <Money value={d.base16} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-600">
+                        <Money value={d.base8} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-600">
+                        <Money value={d.base0} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-600">
+                        <Money value={d.baseExento} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900">
+                        <Money value={d.ivaMonto} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-600">
+                        <Money value={d.retIva} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right text-slate-600">
+                        <Money value={d.retIsr} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         {/* Nota explicativa flujo */}
         <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
@@ -726,11 +1111,11 @@ export const IvaPage: React.FC = () => {
                 visibleKeys={visibleCols}
                 onChange={(next) => {
                   setVisibleCols(next);
-                  localStorage.setItem('tecnocontrol_cols_iva', JSON.stringify(next));
+                  localStorage.setItem('tecnocontrol_cols_iva_v2', JSON.stringify(next));
                 }}
                 onReset={() => {
                   setVisibleCols(DEFAULT_IVA_COLS);
-                  localStorage.setItem('tecnocontrol_cols_iva', JSON.stringify(DEFAULT_IVA_COLS));
+                  localStorage.setItem('tecnocontrol_cols_iva_v2', JSON.stringify(DEFAULT_IVA_COLS));
                 }}
               />
             </div>
@@ -740,35 +1125,53 @@ export const IvaPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                 <tr>
-                  {isCol('incluir') && <th className="px-3.5 py-3 font-semibold">Incluir</th>}
-                  {isCol('uuid') && <th className="px-3.5 py-3 font-semibold">UUID</th>}
-                  {isCol('fecha_fiscal') && <th className="px-3.5 py-3 font-semibold">Fecha fiscal</th>}
-                  {isCol('fecha_emision') && <th className="px-3.5 py-3 font-semibold">Emisión</th>}
-                  {isCol('serie_folio') && <th className="px-3.5 py-3 font-semibold">Serie / Folio</th>}
-                  {isCol('rfc') && <th className="px-3.5 py-3 font-semibold">RFC</th>}
-                  {isCol('metodo') && <th className="px-3.5 py-3 font-semibold">Flujo</th>}
-                  {isCol('base') && <th className="px-3.5 py-3 text-right font-semibold">Base</th>}
-                  {isCol('iva') && <th className="px-3.5 py-3 text-right font-semibold">IVA</th>}
-                  <th className="px-3.5 py-3 text-right font-semibold">Acciones</th>
+                  {isCol('incluir') && <th className="px-3 py-3 font-semibold">Incluir</th>}
+                  {isCol('uuid') && <th className="px-3 py-3 font-semibold">UUID</th>}
+                  {isCol('fecha_fiscal') && <th className="px-3 py-3 font-semibold whitespace-nowrap">Fecha fiscal</th>}
+                  {isCol('fecha_emision') && <th className="px-3 py-3 font-semibold whitespace-nowrap">Fecha emisión</th>}
+                  {isCol('serie') && <th className="px-3 py-3 font-semibold">Serie</th>}
+                  {isCol('folio') && <th className="px-3 py-3 font-semibold">Folio</th>}
+                  {isCol('rfc') && <th className="px-3 py-3 font-semibold">RFC</th>}
+                  {isCol('contraparte') && (
+                    <th className="px-3 py-3 font-semibold">
+                      {tab === 'trasladado' ? 'Receptor' : 'Emisor'}
+                    </th>
+                  )}
+                  {isCol('tipo_comprobante') && <th className="px-3 py-3 font-semibold">Tipo</th>}
+                  {isCol('metodo') && <th className="px-3 py-3 font-semibold">Método</th>}
+                  {isCol('forma_pago') && <th className="px-3 py-3 font-semibold">Forma</th>}
+                  {isCol('base16') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Base IVA 16%</th>}
+                  {isCol('base8') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Base IVA 8%</th>}
+                  {isCol('base0') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Base IVA 0%</th>}
+                  {isCol('baseExento') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Base exento</th>}
+                  {isCol('iva16') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">IVA 16%</th>}
+                  {isCol('iva8') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">IVA 8%</th>}
+                  {isCol('iva') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">IVA Total</th>}
+                  {isCol('ret_iva') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Ret. IVA</th>}
+                  {isCol('ret_isr') && <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">Ret. ISR</th>}
+                  {isCol('fecha_pago') && <th className="px-3 py-3 font-semibold whitespace-nowrap">Fecha Pago</th>}
+                  <th className="px-3 py-3 text-right font-semibold">Acciones</th>
                 </tr>
               </thead>
               <tbody className="stagger-rows divide-y divide-slate-100">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-10 text-center text-slate-500">
+                    <td colSpan={22} className="px-4 py-10 text-center text-slate-500">
                       Sin comprobantes con IVA en este periodo y filtro.
                     </td>
                   </tr>
                 ) : (
                   filteredRows.map((row) => {
                     const rfc = tab === 'trasladado' ? row.cfdi.rfc_receptor : row.cfdi.rfc_emisor;
+                    const nombre =
+                      tab === 'trasladado' ? row.cfdi.nombre_receptor : row.cfdi.nombre_emisor;
                     return (
                       <tr
                         key={row.rowId}
                         className={row.activo ? 'hover:bg-slate-50/70' : 'bg-slate-50/80 opacity-65'}
                       >
                         {isCol('incluir') && (
-                          <td className="px-3.5 py-2.5">
+                          <td className="px-3 py-2.5">
                             <button
                               type="button"
                               role="switch"
@@ -788,7 +1191,7 @@ export const IvaPage: React.FC = () => {
                           </td>
                         )}
                         {isCol('uuid') && (
-                          <td className="px-3.5 py-2.5">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
                             <p className="font-mono-code text-[11px] font-medium text-blue-700">
                               {shortUuid(row.uuid)}
                             </p>
@@ -800,44 +1203,104 @@ export const IvaPage: React.FC = () => {
                           </td>
                         )}
                         {isCol('fecha_fiscal') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-700">
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">
                             {formatShortDate(row.fecha_fiscal)}
                           </td>
                         )}
                         {isCol('fecha_emision') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-500">
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">
                             {formatShortDate(row.fecha_emision)}
                           </td>
                         )}
-                        {isCol('serie_folio') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap font-medium text-slate-800">
-                            {row.cfdi.serie}-{row.cfdi.folio}
+                        {isCol('serie') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-700">
+                            {row.cfdi.serie}
+                          </td>
+                        )}
+                        {isCol('folio') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-800">
+                            {row.cfdi.folio}
                           </td>
                         )}
                         {isCol('rfc') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap font-mono-code text-slate-700">
+                          <td className="px-3 py-2.5 whitespace-nowrap font-mono-code text-slate-700">
                             {rfc}
                           </td>
                         )}
+                        {isCol('contraparte') && (
+                          <td className="max-w-[180px] truncate px-3 py-2.5 font-medium text-slate-800" title={nombre}>
+                            {nombre}
+                          </td>
+                        )}
+                        {isCol('tipo_comprobante') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">
+                            {row.uuid_rep ? 'P (REP)' : row.cfdi.tipo}
+                          </td>
+                        )}
                         {isCol('metodo') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
                             <StatusBadge variant={row.cfdi.metodo_pago === 'PPD' ? 'info' : 'neutral'}>
                               {row.cfdi.metodo_pago}{' '}
                               {row.proporcion < 1 ? `(${Math.round(row.proporcion * 100)}%)` : ''}
                             </StatusBadge>
                           </td>
                         )}
-                        {isCol('base') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap text-right text-slate-700">
-                            <Money value={row.base} />
+                        {isCol('forma_pago') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap font-mono-code text-slate-600">
+                            {row.cfdi.forma_pago || '03'}
+                          </td>
+                        )}
+                        {isCol('base16') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-700">
+                            <Money value={row.base16} />
+                          </td>
+                        )}
+                        {isCol('base8') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.base8} />
+                          </td>
+                        )}
+                        {isCol('base0') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.base0} />
+                          </td>
+                        )}
+                        {isCol('baseExento') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.baseExento} />
+                          </td>
+                        )}
+                        {isCol('iva16') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-700">
+                            <Money value={row.iva16} />
+                          </td>
+                        )}
+                        {isCol('iva8') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.iva8} />
                           </td>
                         )}
                         {isCol('iva') && (
-                          <td className="px-3.5 py-2.5 whitespace-nowrap text-right font-semibold text-slate-900">
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right font-semibold text-slate-900">
                             <Money value={row.iva} />
                           </td>
                         )}
-                        <td className="px-3.5 py-2.5 text-right">
+                        {isCol('ret_iva') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.iva_retenido} />
+                          </td>
+                        )}
+                        {isCol('ret_isr') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-600">
+                            <Money value={row.isr_retenido} />
+                          </td>
+                        )}
+                        {isCol('fecha_pago') && (
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-600">
+                            {formatShortDate(row.fecha_pago)}
+                          </td>
+                        )}
+                        <td className="px-3 py-2.5 text-right">
                           <button
                             type="button"
                             onClick={() => openCfdiDetail(row.uuid)}

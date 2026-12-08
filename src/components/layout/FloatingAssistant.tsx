@@ -246,7 +246,7 @@ export const FloatingAssistant: React.FC = () => {
                 name="floating-asistente-archivos"
                 aria-label="Adjuntar documentos al asistente"
                 multiple
-                accept=".pdf,.docx,.pptx,.xlsx,.xls,.csv,.xml,.zip,.txt,.json,.md,.html"
+                accept=".pdf,.docx,.pptx,.xlsx,.xls,.csv,.xml,.zip,.txt,.json,.md"
                 onChange={(e) => {
                   if (e.target.files) {
                     setPendingFiles((prev) => [...prev, ...Array.from(e.target.files!)].slice(0, 8));

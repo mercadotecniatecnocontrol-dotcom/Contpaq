@@ -4,6 +4,11 @@ import { useFiscal } from './context/FiscalContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { FloatingAssistant } from './components/layout/FloatingAssistant';
+import {
+  AyudaDrawer,
+  NotificationsCenterModal,
+  ProfileModal,
+} from './components/layout/AyudaProfileModals';
 import { CfdiDetailModal } from './components/shared/CfdiDetailModal';
 import { PdfRepresentationModal } from './components/shared/PdfRepresentationModal';
 
@@ -23,9 +28,33 @@ import { VinculacionesPage } from './pages/VinculacionesPage';
 import { ConsumoPage } from './pages/ConsumoPage';
 import { AsistentePage } from './pages/AsistentePage';
 
+const SIDEBAR_STORAGE_KEY = 'tecnocontrol_sidebar_collapsed';
+
 const AuthenticatedShell: React.FC = () => {
   const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid } = useFiscal();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [allNotifsOpen, setAllNotifsOpen] = useState(false);
+
+  const handleToggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignorar si localStorage no está disponible
+      }
+      return next;
+    });
+  };
 
   const renderPage = () => {
     switch (activeRoute) {
@@ -68,16 +97,28 @@ const AuthenticatedShell: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 print:min-h-0 print:bg-white">
-      <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
+      <Sidebar
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebar}
+        onOpenProfile={() => setProfileOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
+      />
 
       <div
-        className={`flex min-h-screen flex-col lg:pl-64 print:min-h-0 print:pl-0 ${
-          pdfCfdiUuid ? 'no-print' : ''
-        }`}
+        className={`flex min-h-screen flex-col transition-[padding] duration-200 ${
+          sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-64'
+        } print:min-h-0 print:pl-0 ${pdfCfdiUuid ? 'no-print' : ''}`}
       >
-        <TopBar onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+        <TopBar
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenProfile={() => setProfileOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
+          onOpenAllNotifications={() => setAllNotifsOpen(true)}
+        />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
           <div key={`${activeRoute}-${activeEmpresa.id}`} className="animate-page-enter">
             {renderPage()}
           </div>
@@ -87,6 +128,9 @@ const AuthenticatedShell: React.FC = () => {
       {/* Modales globales y asistente flotante */}
       <CfdiDetailModal />
       <PdfRepresentationModal />
+      <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
+      <AyudaDrawer open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <NotificationsCenterModal open={allNotifsOpen} onClose={() => setAllNotifsOpen(false)} />
       <FloatingAssistant />
 
       {/* Toast feedback */}

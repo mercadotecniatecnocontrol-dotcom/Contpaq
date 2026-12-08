@@ -239,7 +239,6 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           </div>
         )}
 
-        {/* Propuesta de indicador con IA */}
         {message.suggestedIndicator && (
           <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/60 p-3.5">
             <p className="font-bold text-blue-950">{message.suggestedIndicator.nombre}</p>

@@ -5,13 +5,20 @@ import {
   CheckCircle2,
   FileCheck2,
   FileText,
+  Mail,
   Printer,
+  RotateCcw,
+  Send,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { SentidoDocumento, TipoDocumentoFiscal } from '../types/fiscal';
 import { useFiscal } from '../context/FiscalContext';
+import { fiscalRepository } from '../services/fiscalRepository';
 import { formatShortDate } from '../utils/format';
+import { sanitizeEmailInput, sanitizeSafeUrl, sanitizeTextInput } from '../utils/security';
 import { RoleGuard } from '../components/shared/RoleGuard';
 import { StatusBadge } from '../components/shared/StatusBadge';
 
@@ -34,19 +41,25 @@ const DOC_TYPES: Array<{ tipo: TipoDocumentoFiscal; label: string; sub: string }
 ];
 
 export const DocumentosPage: React.FC = () => {
-  const { db, activeEmpresa, currentUser, updateDocumentoFiscal } = useFiscal();
+  const { db, activeEmpresa, currentUser, updateDocumentoFiscal, showToast } = useFiscal();
   const [selectedTipo, setSelectedTipo] = useState<TipoDocumentoFiscal>('opinion_sat');
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [zoomPct, setZoomPct] = useState<number>(100);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailTo, setMailTo] = useState('');
+  const [mailMessage, setMailMessage] = useState('');
 
   const [sentido, setSentido] = useState<SentidoDocumento>('positiva');
   const [folio, setFolio] = useState('');
   const [notas, setNotas] = useState('');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
 
   const isReadOnly = currentUser.rol === 'consulta';
 
   const docsEmpresa = db.documentos.filter((d) => d.empresa_id === activeEmpresa.id);
   const activeDoc = docsEmpresa.find((d) => d.tipo === selectedTipo);
+  const safeActivePdfUrl = sanitizeSafeUrl(activeDoc?.blob_url);
 
   const openUploadFor = (tipo: TipoDocumentoFiscal) => {
     setSelectedTipo(tipo);
@@ -58,28 +71,59 @@ export const DocumentosPage: React.FC = () => {
     setUploadOpen(true);
   };
 
-  const handleSaveDoc = (e: React.FormEvent) => {
+  const handleSaveDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    const blobUrl = pdfFile ? URL.createObjectURL(pdfFile) : activeDoc?.blob_url;
-    const fileName =
-      pdfFile?.name ||
+    if (uploadingPdf) return;
+
+    let validatedPdfUrl = safeActivePdfUrl;
+    let fileName =
+      activeDoc?.archivo_nombre ||
       `${selectedTipo.toUpperCase()}_${activeEmpresa.rfc}_${new Date().toISOString().slice(0, 7)}.pdf`;
+
+    if (pdfFile) {
+      setUploadingPdf(true);
+      const uploadRes = await fiscalRepository.uploadDocumentoPdf(
+        {
+          empresaId: activeEmpresa.id,
+          tipo: selectedTipo,
+          pdfFile,
+        },
+        {
+          rol: currentUser.rol,
+          usuario: currentUser.nombre,
+          empresaId: activeEmpresa.id,
+        },
+      );
+      setUploadingPdf(false);
+
+      if (!uploadRes.ok || !uploadRes.pdfUrl) {
+        showToast(
+          uploadRes.error ||
+            'Archivo rechazado: adjunta un documento PDF válido (%PDF-).',
+        );
+        return;
+      }
+
+      validatedPdfUrl = uploadRes.pdfUrl;
+      fileName = uploadRes.fileName || pdfFile.name;
+    }
 
     updateDocumentoFiscal({
       tipo: selectedTipo,
       sentido: selectedTipo === 'constancia' ? 'vigente' : sentido,
-      folio_documento: folio.trim() || 'S/F',
+      folio_documento: sanitizeTextInput(folio, 80) || 'S/F',
       archivo_nombre: fileName,
-      blob_url: blobUrl,
-      notas: notas.trim() || undefined,
+      blob_url: validatedPdfUrl,
+      notas: sanitizeTextInput(notas, 600) || undefined,
     });
+    setPdfFile(null);
     setUploadOpen(false);
   };
 
   const handlePrintDocument = () => {
     if (!activeDoc) return;
-    if (activeDoc.blob_url) {
-      window.open(activeDoc.blob_url, '_blank', 'noopener,noreferrer');
+    if (safeActivePdfUrl) {
+      window.open(safeActivePdfUrl, '_blank', 'noopener,noreferrer');
       return;
     }
     window.print();
@@ -206,7 +250,54 @@ export const DocumentosPage: React.FC = () => {
                     : 'Sin archivo cargado aún'}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Barra de zoom estilo visor documental */}
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold text-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setZoomPct((z) => Math.max(70, z - 10))}
+                    title="Reducir zoom"
+                    className="rounded p-1 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-11 text-center tabular-nums">{zoomPct}%</span>
+                  <button
+                    type="button"
+                    onClick={() => setZoomPct((z) => Math.min(140, z + 10))}
+                    title="Aumentar zoom"
+                    className="rounded p-1 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                  {zoomPct !== 100 && (
+                    <button
+                      type="button"
+                      onClick={() => setZoomPct(100)}
+                      title="Restablecer zoom"
+                      className="rounded p-1 text-blue-600 hover:bg-blue-50 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!activeDoc}
+                  onClick={() => {
+                    if (!activeDoc) return;
+                    setMailMessage(
+                      `Adjuntamos información vigente de ${activeDoc.titulo} correspondiente a ${activeEmpresa.razon_social} (RFC: ${activeEmpresa.rfc}), Folio ${activeDoc.folio_documento}, con sentido ${activeDoc.sentido.toUpperCase()} y fecha de consulta ${formatShortDate(activeDoc.fecha_consulta)}.`,
+                    );
+                    setMailOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Enviar por correo
+                </button>
+
                 {!isReadOnly && (
                   <button
                     type="button"
@@ -214,7 +305,7 @@ export const DocumentosPage: React.FC = () => {
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    Reemplazar
+                    Actualizar
                   </button>
                 )}
                 <button
@@ -224,7 +315,7 @@ export const DocumentosPage: React.FC = () => {
                   className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Imprimir
+                  Imprimir / PDF
                 </button>
               </div>
             </div>
@@ -234,14 +325,17 @@ export const DocumentosPage: React.FC = () => {
               key={selectedTipo}
               className="animate-fade-up flex-1 bg-slate-100 p-4 sm:p-6 print:bg-white print:p-0"
             >
-              {activeDoc?.blob_url ? (
+              {safeActivePdfUrl && activeDoc ? (
                 <iframe
-                  src={activeDoc.blob_url}
+                  src={safeActivePdfUrl}
                   title={activeDoc.titulo}
                   className="h-[520px] w-full rounded-xl border border-slate-200 bg-white"
                 />
               ) : activeDoc ? (
-                <div className="print-avoid-break mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs text-slate-900 print:max-w-none print:rounded-none print:border-slate-300 print:p-8 print:shadow-none">
+                <div
+                  style={{ zoom: `${zoomPct}%` }}
+                  className="print-avoid-break mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-xs text-slate-900 print:!zoom-100 print:max-w-none print:rounded-none print:border-slate-300 print:p-8 print:shadow-none"
+                >
                   <div className="flex items-start justify-between border-b-2 border-[#0e4b85] pb-4">
                     <div>
                       <img
@@ -336,6 +430,91 @@ export const DocumentosPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Modal Enviar Documento Fiscal por Correo */}
+        {mailOpen && activeDoc && (
+          <div className="no-print animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+            <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Enviar documento por correo
+                  </h2>
+                  <p className="text-xs text-slate-500">{activeDoc.titulo}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMailOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const toClean = sanitizeEmailInput(mailTo);
+                  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(toClean)) {
+                    showToast('Ingresa una dirección de correo electrónico válida.');
+                    return;
+                  }
+                  const subject = encodeURIComponent(
+                    `${activeDoc.titulo} — ${activeEmpresa.razon_social} (${activeEmpresa.rfc})`,
+                  );
+                  const body = encodeURIComponent(sanitizeTextInput(mailMessage, 1500));
+                  window.open(`mailto:${encodeURIComponent(toClean)}?subject=${subject}&body=${body}`, '_self');
+                  showToast(`Correo preparado con ${activeDoc.titulo} para ${toClean}`);
+                  setMailOpen(false);
+                  setMailTo('');
+                }}
+                className="mt-4 space-y-3.5 text-xs"
+              >
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Correo destinatario (cliente, proveedor o banco)
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={mailTo}
+                    onChange={(e) => setMailTo(e.target.value)}
+                    placeholder="ejemplo@empresa.com.mx"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Mensaje de envío
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={mailMessage}
+                    onChange={(e) => setMailMessage(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMailOpen(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 font-medium text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Enviar correo
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Modal carga manual de documento */}
         {uploadOpen && (
@@ -436,9 +615,10 @@ export const DocumentosPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    disabled={uploadingPdf}
+                    className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                   >
-                    Guardar documento
+                    {uploadingPdf ? 'Validando PDF...' : 'Guardar documento'}
                   </button>
                 </div>
               </form>

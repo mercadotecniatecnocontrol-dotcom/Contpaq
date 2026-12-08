@@ -10,6 +10,7 @@ import { parseCfdiXml } from './xmlParser';
 import {
   isSafeZipEntryPath,
   MAX_UPLOAD_FILE_BYTES,
+  MAX_XML_BYTES,
   MAX_ZIP_ENTRIES,
   MAX_ZIP_UNCOMPRESSED_BYTES,
 } from './security';
@@ -86,7 +87,29 @@ export async function extractXmlTextsFromFiles(
       }
 
       for (const item of validEntries) {
+        const hintedBytes = (
+          item.entry as unknown as { _data?: { uncompressedSize?: number } }
+        )._data?.uncompressedSize;
+
+        if (typeof hintedBytes === 'number' && hintedBytes > 0) {
+          if (hintedBytes > MAX_XML_BYTES) {
+            throw new Error(
+              `El archivo ${item.relativePath} dentro del ZIP excede el límite seguro de 5 MB por XML.`,
+            );
+          }
+          if (totalUncompressed + hintedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+            throw new Error(
+              'El contenido descomprimido del ZIP excede el límite seguro de 50 MB.',
+            );
+          }
+        }
+
         const text = await item.entry.async('string');
+        if (text.length > MAX_XML_BYTES) {
+          throw new Error(
+            `El archivo ${item.relativePath} dentro del ZIP excede el límite seguro de 5 MB por XML.`,
+          );
+        }
         totalUncompressed += text.length;
         if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
           throw new Error('El contenido descomprimido del ZIP excede el límite seguro de 50 MB.');

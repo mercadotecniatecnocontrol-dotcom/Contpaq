@@ -242,16 +242,33 @@ export function importCfdiBatchOnServer(
   }>,
   sourceLabel: string,
   usuario: string,
+  rol: FiscalDatabaseState['bitacora'][number]['rol'] = 'propietario',
 ): {
   nextState: FiscalDatabaseState;
   importedCount: number;
   emitidosCount: number;
   recibidosCount: number;
 } {
-  const existingUuids = new Set(state.cfdis.map((c) => c.uuid.toUpperCase()));
-  const uniqueItems = items.filter(
-    (item) => !existingUuids.has(item.cfdi.uuid.toUpperCase()),
+  const existingUuids = new Set(
+    state.cfdis
+      .filter((c) => c.empresa_id === empresaId)
+      .map((c) => c.uuid.toUpperCase()),
   );
+  const uniqueItems: typeof items = [];
+  for (const item of items) {
+    const rawUuid = item?.cfdi?.uuid;
+    if (!rawUuid || typeof rawUuid !== 'string') continue;
+    const normUuid = rawUuid.trim().toUpperCase();
+    if (!normUuid || existingUuids.has(normUuid)) continue;
+    existingUuids.add(normUuid);
+    uniqueItems.push({
+      ...item,
+      cfdi: { ...item.cfdi, uuid: normUuid, empresa_id: empresaId },
+      conceptos: Array.isArray(item.conceptos)
+        ? item.conceptos.map((con) => ({ ...con, uuid: normUuid }))
+        : [],
+    });
+  }
 
   if (uniqueItems.length === 0) {
     return {
@@ -321,7 +338,7 @@ export function importCfdiBatchOnServer(
         id: `bit-batch-srv-${Date.now()}`,
         empresa_id: empresaId,
         usuario,
-        rol: 'propietario',
+        rol,
         modulo: 'Sincronización SAT (Backend)',
         accion: 'Upsert masivo de XML/ZIP',
         detalle: `${sourceLabel}: ${newCfdis.length} CFDI(s) (${emitidosCount} E / ${recibidosCount} R, ${newPagos.length} pagos REP)`,

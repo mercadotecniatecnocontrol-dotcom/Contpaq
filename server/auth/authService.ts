@@ -19,6 +19,8 @@ const MAX_FAILED_ATTEMPTS_IP = 5;
 const MAX_FAILED_ATTEMPTS_ACCOUNT = 8;
 const LOCKOUT_WINDOW_MS = 5 * 60 * 1000; // 5 minutos
 const ACCOUNT_LOCKOUT_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
+const MAX_PASSWORD_CHARS = 128;
+const MAX_SESSIONS_PER_USER = 10;
 
 // Correo titular inicial (la contraseña inicial jamás se hardcodea en código fuente)
 export const INITIAL_ADMIN_EMAIL =
@@ -82,7 +84,12 @@ function loadLockouts(): Record<string, FailedLoginBucket> {
     const now = Date.now();
     const active: Record<string, FailedLoginBucket> = {};
     for (const [k, v] of Object.entries(parsed)) {
-      if (v && (v.lockedUntil > now || now - (v.updatedAt || 0) < ACCOUNT_LOCKOUT_WINDOW_MS)) {
+      if (!v) continue;
+      // Si ya cumplió su ventana de bloqueo, liberar el contador para no re-bloquear al primer error
+      if (v.lockedUntil > 0 && v.lockedUntil <= now) {
+        continue;
+      }
+      if (v.lockedUntil > now || now - (v.updatedAt || 0) < LOCKOUT_WINDOW_MS) {
         active[k] = v;
       }
     }
@@ -148,32 +155,59 @@ function hashSessionToken(token: string): string {
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   ensureDataDir();
-  const tmpPath = `${filePath}.tmp`;
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  const tmpPath = `${filePath}.${uniqueSuffix}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
+  try {
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
+
+let cachedUsers: StoredAuthUser[] | null = null;
 
 function loadUsers(): StoredAuthUser[] {
   ensureDataDir();
   if (!fs.existsSync(AUTH_USERS_PATH)) {
-    return createInitialAdminUser();
+    const seeded = createInitialAdminUser();
+    cachedUsers = seeded;
+    return seeded;
   }
 
   try {
+    const st = fs.statSync(AUTH_USERS_PATH);
+    if (st.size === 0) {
+      const seeded = createInitialAdminUser();
+      cachedUsers = seeded;
+      return seeded;
+    }
     const raw = fs.readFileSync(AUTH_USERS_PATH, 'utf-8');
     const parsed = safeJsonParse<StoredAuthUser[]>(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
+      cachedUsers = parsed;
       return parsed;
     }
-  } catch {
-    // regenerar si el archivo está corrupto
+    if (cachedUsers && cachedUsers.length > 0) {
+      return cachedUsers;
+    }
+    throw new Error('Archivo auth_users.json inválido.');
+  } catch (err) {
+    if (cachedUsers && cachedUsers.length > 0) {
+      return cachedUsers;
+    }
+    throw err;
   }
-
-  return createInitialAdminUser();
 }
 
 function saveUsers(users: StoredAuthUser[]): void {
   writeJsonAtomic(AUTH_USERS_PATH, users);
+  cachedUsers = users;
 }
 
 function loadSessions(): StoredSession[] {
@@ -226,8 +260,12 @@ export function extractSessionToken(req: IncomingMessage): string | null {
       if (idx < 0) continue;
       const key = pair.slice(0, idx).trim();
       const val = pair.slice(idx + 1).trim();
-      if (key === SESSION_COOKIE_NAME && val.length >= 32) {
-        return decodeURIComponent(val);
+      if (key === SESSION_COOKIE_NAME && val.length >= 32 && val.length <= 256) {
+        try {
+          return decodeURIComponent(val);
+        } catch {
+          return null;
+        }
       }
     }
   }
@@ -235,19 +273,32 @@ export function extractSessionToken(req: IncomingMessage): string | null {
   return null;
 }
 
+function isSecureHttpsRequest(req?: IncomingMessage): boolean {
+  if (!req) return false;
+  const encryptedSocket = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return encryptedSocket || forwardedProto === 'https';
+}
+
 export function setSessionCookie(
   res: ServerResponse,
   token: string,
   maxAgeSeconds: number,
+  req?: IncomingMessage,
 ): void {
-  const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+  const secureAttr = isSecureHttpsRequest(req) ? '; Secure' : '';
+  const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secureAttr}`;
   res.setHeader('Set-Cookie', cookie);
 }
 
-export function clearSessionCookie(res: ServerResponse): void {
+export function clearSessionCookie(res: ServerResponse, req?: IncomingMessage): void {
+  const secureAttr = isSecureHttpsRequest(req) ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`,
+    `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureAttr}`,
   );
 }
 
@@ -290,6 +341,13 @@ export function authenticateCredentials(payload: {
       ok: false,
       statusCode: 400,
       error: 'Ingresa tu correo electrónico y contraseña.',
+    };
+  }
+  if (emailNorm.length > 160 || password.length > MAX_PASSWORD_CHARS) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'Formato o longitud de credenciales no válido.',
     };
   }
 
@@ -358,15 +416,22 @@ export function authenticateCredentials(payload: {
   saveUsers(users);
 
   const sessions = loadSessions();
-  sessions.push({
-    tokenHash,
-    userId: foundUser.id,
-    createdAt: nowIso,
-    expiresAt: expiresIso,
-    lastSeenAt: nowIso,
-    ip: payload.clientIp,
-  });
-  saveSessions(sessions);
+  const otherUsersSessions = sessions.filter((s) => s.userId !== foundUser.id);
+  const currentUserSessions = sessions
+    .filter((s) => s.userId === foundUser.id)
+    .slice(-(MAX_SESSIONS_PER_USER - 1));
+  saveSessions([
+    ...otherUsersSessions,
+    ...currentUserSessions,
+    {
+      tokenHash,
+      userId: foundUser.id,
+      createdAt: nowIso,
+      expiresAt: expiresIso,
+      lastSeenAt: nowIso,
+      ip: payload.clientIp,
+    },
+  ]);
 
   return {
     ok: true,
@@ -421,12 +486,36 @@ export function changeUserPassword(payload: {
 }): { ok: boolean; statusCode: number; error?: string } {
   const currentPassword = String(payload.currentPassword || '');
   const newPassword = String(payload.newPassword || '');
+  const lockKey = `pwdchange::${payload.userId}`;
+  const now = Date.now();
+  const lockouts = loadLockouts();
+  const lockBucket = lockouts[lockKey];
 
-  if (newPassword.length < 8) {
+  if (lockBucket && lockBucket.lockedUntil > now) {
+    const waitMin = Math.ceil((lockBucket.lockedUntil - now) / 60_000);
+    return {
+      ok: false,
+      statusCode: 429,
+      error: `Demasiados intentos fallidos. Intenta nuevamente en ${waitMin} minuto(s).`,
+    };
+  }
+
+  if (
+    currentPassword.length > MAX_PASSWORD_CHARS ||
+    newPassword.length > MAX_PASSWORD_CHARS
+  ) {
     return {
       ok: false,
       statusCode: 400,
-      error: 'La nueva contraseña debe tener al menos 8 caracteres.',
+      error: `La contraseña no puede exceder ${MAX_PASSWORD_CHARS} caracteres.`,
+    };
+  }
+
+  if (newPassword.length < 10) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'La nueva contraseña debe tener al menos 10 caracteres.',
     };
   }
   if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
@@ -452,11 +541,26 @@ export function changeUserPassword(payload: {
 
   const user = users[idx];
   if (!verifyPassword(currentPassword, user.passwordHash, user.passwordSalt)) {
+    const nextAttempts = (lockBucket?.attempts || 0) + 1;
+    lockouts[lockKey] = {
+      attempts: nextAttempts,
+      lockedUntil: nextAttempts >= MAX_FAILED_ATTEMPTS_IP ? now + LOCKOUT_WINDOW_MS : 0,
+      updatedAt: now,
+    };
+    saveLockouts(lockouts);
     return {
       ok: false,
-      statusCode: 401,
-      error: 'La contraseña actual es incorrecta.',
+      statusCode: nextAttempts >= MAX_FAILED_ATTEMPTS_IP ? 429 : 401,
+      error:
+        nextAttempts >= MAX_FAILED_ATTEMPTS_IP
+          ? 'Operación bloqueada temporalmente por intentos fallidos.'
+          : 'La contraseña actual es incorrecta.',
     };
+  }
+
+  if (lockouts[lockKey]) {
+    delete lockouts[lockKey];
+    saveLockouts(lockouts);
   }
 
   const { hash, salt } = hashPassword(newPassword);

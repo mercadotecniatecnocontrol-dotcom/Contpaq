@@ -207,26 +207,78 @@ export function parseCfdiXml(
     let ivaRetenido = 0;
     let isrRetenido = 0;
     let ieps = 0;
+    let iepsRetenido = 0;
+    let isrTrasladado = 0;
+    let baseIva16 = 0;
+    let baseIva8 = 0;
+    let baseIva0 = 0;
+    let baseIvaExento = 0;
+    let iva16 = 0;
+    let iva8 = 0;
+
+    const accumulateTrasladoNode = (t: Element, countAmounts: boolean) => {
+      const imp = getAttr(t, 'Impuesto');
+      const tipoFactor = getAttr(t, 'TipoFactor').trim().toLowerCase();
+      const tasaRaw = getAttr(t, 'TasaOCuota').trim();
+      const tasa = tasaRaw ? parseFloat(tasaRaw) : NaN;
+      const amt = numAttr(t, 'Importe') * fx;
+      const baseRaw = numAttr(t, 'Base') * fx;
+
+      if (imp === '002' || imp.toUpperCase() === 'IVA') {
+        if (countAmounts) ivaTrasladado += amt;
+        if (tipoFactor === 'exento') {
+          baseIvaExento += baseRaw;
+        } else if (Number.isFinite(tasa) && Math.abs(tasa - 0.16) < 0.005) {
+          if (countAmounts) iva16 += amt;
+          baseIva16 += baseRaw > 0 ? baseRaw : amt > 0 ? amt / 0.16 : 0;
+        } else if (Number.isFinite(tasa) && Math.abs(tasa - 0.08) < 0.005) {
+          if (countAmounts) iva8 += amt;
+          baseIva8 += baseRaw > 0 ? baseRaw : amt > 0 ? amt / 0.08 : 0;
+        } else if (Number.isFinite(tasa) && Math.abs(tasa) < 0.0001) {
+          baseIva0 += baseRaw;
+        } else if (amt > 0 && countAmounts) {
+          iva16 += amt;
+          baseIva16 += baseRaw > 0 ? baseRaw : amt / 0.16;
+        }
+      } else if (imp === '003' || imp.toUpperCase() === 'IEPS') {
+        if (countAmounts) ieps += amt;
+      } else if (imp === '001' || imp.toUpperCase() === 'ISR') {
+        if (countAmounts) isrTrasladado += amt;
+      }
+    };
 
     if (impuestosRoot) {
       const traslados = findAllByLocalName(impuestosRoot, 'Traslado');
       for (const t of traslados) {
-        const imp = getAttr(t, 'Impuesto');
-        const amt = numAttr(t, 'Importe');
-        if (imp === '002' || imp.toUpperCase() === 'IVA') ivaTrasladado += amt * fx;
-        if (imp === '003' || imp.toUpperCase() === 'IEPS') ieps += amt * fx;
+        accumulateTrasladoNode(t, true);
       }
       const retenciones = findAllByLocalName(impuestosRoot, 'Retencion');
       for (const r of retenciones) {
         const imp = getAttr(r, 'Impuesto');
-        const amt = numAttr(r, 'Importe');
-        if (imp === '002' || imp.toUpperCase() === 'IVA') ivaRetenido += amt * fx;
-        if (imp === '001' || imp.toUpperCase() === 'ISR') isrRetenido += amt * fx;
+        const amt = numAttr(r, 'Importe') * fx;
+        if (imp === '002' || imp.toUpperCase() === 'IVA') ivaRetenido += amt;
+        if (imp === '001' || imp.toUpperCase() === 'ISR') isrRetenido += amt;
+        if (imp === '003' || imp.toUpperCase() === 'IEPS') iepsRetenido += amt;
       }
       // Si solo venía TotalImpuestosTrasladados sin hijos desglosados
       if (ivaTrasladado === 0 && ieps === 0) {
         const totalTras = numAttr(impuestosRoot, 'TotalImpuestosTrasladados');
-        if (totalTras > 0) ivaTrasladado = totalTras * fx;
+        if (totalTras > 0) {
+          ivaTrasladado = totalTras * fx;
+          iva16 = ivaTrasladado;
+        }
+      }
+    }
+
+    // Respaldo de bases por concepto (CFDI 3.3 no siempre incluye Base en el nodo raíz Impuestos)
+    if (baseIva16 === 0 && baseIva8 === 0 && baseIva0 === 0 && baseIvaExento === 0) {
+      const conceptosContainer = findDirectChildByLocalName(comp, 'Conceptos');
+      if (conceptosContainer) {
+        const conceptTraslados = findAllByLocalName(conceptosContainer, 'Traslado');
+        const hadRootImpuestos = Boolean(impuestosRoot);
+        for (const ct of conceptTraslados) {
+          accumulateTrasladoNode(ct, !hadRootImpuestos);
+        }
       }
     }
 
@@ -344,6 +396,8 @@ export function parseCfdiXml(
       };
     }
 
+    const infoGlobalEl = findFirstByLocalName(comp, 'InformacionGlobal');
+
     const cfdi: Cfdi = {
       uuid,
       empresa_id: empresa.id,
@@ -374,6 +428,21 @@ export function parseCfdiXml(
       iva_retenido: Number(ivaRetenido.toFixed(2)),
       isr_retenido: Number(isrRetenido.toFixed(2)),
       ieps: Number(ieps.toFixed(2)),
+      base_iva_16: Number(baseIva16.toFixed(2)),
+      base_iva_8: Number(baseIva8.toFixed(2)),
+      base_iva_0: Number(baseIva0.toFixed(2)),
+      base_iva_exento: Number(baseIvaExento.toFixed(2)),
+      iva_16: Number(iva16.toFixed(2)),
+      iva_8: Number(iva8.toFixed(2)),
+      ieps_retenido: Number(iepsRetenido.toFixed(2)),
+      isr_trasladado: Number(isrTrasladado.toFixed(2)),
+      lugar_expedicion: getAttr(comp, 'LugarExpedicion', 'lugarExpedicion').trim() || undefined,
+      no_certificado: getAttr(comp, 'NoCertificado', 'noCertificado').trim() || undefined,
+      condiciones_pago: getAttr(comp, 'CondicionesDePago', 'condicionesDePago').trim() || undefined,
+      exportacion: getAttr(comp, 'Exportacion', 'exportacion').trim() || '01',
+      periodicidad: getAttr(infoGlobalEl, 'Periodicidad', 'periodicidad').trim() || undefined,
+      domicilio_fiscal_receptor:
+        getAttr(receptor, 'DomicilioFiscalReceptor', 'domicilioFiscalReceptor').trim() || undefined,
       estatus_sat: 'vigente',
       fecha_cancelacion: null,
       xml_path: `manual/${empresa.rfc}/${fechaFiscal.slice(0, 4)}/${uuid}.xml`,

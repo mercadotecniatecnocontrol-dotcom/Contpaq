@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { FiscalDatabaseState } from '../src/types/fiscal';
+import type { FiscalDatabaseState, TipoDocumentoFiscal } from '../src/types/fiscal';
 import { daysUntil } from '../src/utils/format';
-import { safeJsonParse } from '../src/utils/security';
+import { safeJsonParse, sanitizeFileName } from '../src/utils/security';
 import {
   evaluateIndicadores,
   getCedulaIsrPeriodo,
@@ -11,7 +14,11 @@ import {
   getVisorSatAuditoria,
 } from '../src/services/fiscalCalculations';
 import { backendStorage } from './storage/fileDatabase';
-import { getPublicVaultStatus, inspectAndValidateEfirma } from './crypto/efirmaVault';
+import {
+  clearEfirmaVault,
+  getPublicVaultStatus,
+  inspectAndValidateEfirma,
+} from './crypto/efirmaVault';
 import {
   buildSatAuthSoapEnvelope,
   executeHistoricalSatJobOnServer,
@@ -40,9 +47,50 @@ import {
   resolveAuthorizedTargetEmpresa,
 } from './security/tenantAccess';
 
-const MAX_BODY_BYTES = 18 * 1024 * 1024; // 18 MB para lotes grandes de XMLs
+const MAX_BATCH_BODY_BYTES = 18 * 1024 * 1024; // 18 MB únicamente para lotes grandes de XMLs/estado
+const MAX_AUTH_BODY_BYTES = 16 * 1024; // 16 KB máximo en endpoints de autenticación
+const MAX_EFIRMA_BODY_BYTES = 6 * 1024 * 1024; // 6 MB máximo para carga de .cer/.key
+const MAX_PDF_UPLOAD_BODY_BYTES = 16 * 1024 * 1024; // ~12 MB PDF en Base64
+const MAX_DEFAULT_BODY_BYTES = 256 * 1024; // 256 KB para el resto de operaciones JSON
 const SAFE_EMPRESA_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_PERIODO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const VALID_DOC_TIPOS = new Set<TipoDocumentoFiscal>(['constancia', 'opinion_sat', 'opinion_imss']);
+const DOCS_STORAGE_DIR = path.resolve(process.cwd(), 'server', 'data', 'docs');
+
+const CONFIGURED_ALLOWED_ORIGINS = new Set(
+  String(process.env.FISCAL_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+class PayloadTooLargeError extends Error {
+  readonly statusCode = 413;
+  constructor(maxBytes: number) {
+    const label =
+      maxBytes >= 1024 * 1024
+        ? `${Math.round(maxBytes / (1024 * 1024))} MB`
+        : `${Math.round(maxBytes / 1024)} KB`;
+    super(`El tamaño de la solicitud excede el límite permitido (${label}).`);
+  }
+}
+
+function isAuthorizedOrigin(req: IncomingMessage, reqOrigin: string): boolean {
+  if (!reqOrigin) return true;
+  try {
+    const parsedOrigin = new URL(reqOrigin);
+    if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+      return false;
+    }
+    const reqHost = String(req.headers.host || '').trim().toLowerCase();
+    if (reqHost && parsedOrigin.host.toLowerCase() === reqHost) {
+      return true;
+    }
+    return CONFIGURED_ALLOWED_ORIGINS.has(parsedOrigin.origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
   applyBackendSecurityHeaders(res);
@@ -51,21 +99,38 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
   res.end(JSON.stringify(payload));
 }
 
-function readRequestBody(req: IncomingMessage): Promise<string> {
+function readRequestBody(
+  req: IncomingMessage,
+  maxBytes = MAX_DEFAULT_BODY_BYTES,
+): Promise<string> {
   return new Promise((resolve, reject) => {
+    const contentLen = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      req.resume();
+      reject(new PayloadTooLargeError(maxBytes));
+      return;
+    }
+
     const chunks: Buffer[] = [];
     let total = 0;
+    let failed = false;
     req.on('data', (chunk: Buffer) => {
+      if (failed) return;
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('El tamaño de la solicitud excede el límite permitido (18 MB).'));
-        req.destroy();
+      if (total > maxBytes) {
+        failed = true;
+        req.resume();
+        reject(new PayloadTooLargeError(maxBytes));
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (!failed) resolve(Buffer.concat(chunks).toString('utf-8'));
+    });
+    req.on('error', (err) => {
+      if (!failed) reject(err);
+    });
   });
 }
 
@@ -97,31 +162,28 @@ export async function handleApiRequest(
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
 
-  const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  const isLocalOrLanOrigin =
-    /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?$/i.test(
-      reqOrigin,
-    );
+  const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const originAllowed = isAuthorizedOrigin(req, reqOrigin);
   res.setHeader('Vary', 'Origin');
-  if (isLocalOrLanOrigin) {
+  if (reqOrigin && originAllowed) {
     res.setHeader('Access-Control-Allow-Origin', reqOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-fiscal-role, x-fiscal-user, x-fiscal-empresa',
+      'Content-Type, Authorization, x-fiscal-empresa',
     );
   }
 
   if (method === 'OPTIONS') {
     applyBackendSecurityHeaders(res);
-    res.statusCode = isLocalOrLanOrigin || !reqOrigin ? 204 : 403;
+    res.statusCode = originAllowed ? 204 : 403;
     res.end();
     return true;
   }
 
-  if (reqOrigin && !isLocalOrLanOrigin && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
-    sendJson(res, 403, { ok: false, error: 'Origen no autorizado.' });
+  if (reqOrigin && !originAllowed) {
+    sendJson(res, 403, { ok: false, error: 'Origen cruzado no autorizado por política de seguridad.' });
     return true;
   }
 
@@ -232,7 +294,7 @@ export async function handleApiRequest(
 
     // 1.2 POST /api/auth/login — Iniciar sesión con correo y contraseña
     if (method === 'POST' && pathname === '/api/auth/login') {
-      const raw = await readRequestBody(req);
+      const raw = await readRequestBody(req, MAX_AUTH_BODY_BYTES);
       const body = safeJsonParse<{
         email?: string;
         password?: string;
@@ -260,7 +322,7 @@ export async function handleApiRequest(
         return true;
       }
 
-      setSessionCookie(res, authRes.token, authRes.maxAgeSeconds || 28800);
+      setSessionCookie(res, authRes.token, authRes.maxAgeSeconds || 28800, req);
 
       // Registrar inicio de sesión únicamente en una empresa perteneciente al usuario autenticado
       try {
@@ -301,7 +363,7 @@ export async function handleApiRequest(
     if (method === 'POST' && pathname === '/api/auth/logout') {
       const prevSession = getAuthenticatedSession(req);
       revokeSessionFromRequest(req);
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
 
       if (prevSession.authenticated && prevSession.user) {
         try {
@@ -350,7 +412,7 @@ export async function handleApiRequest(
     const sessionUser = session.user;
 
     if (method === 'POST' && pathname === '/api/auth/change-password') {
-      const raw = await readRequestBody(req);
+      const raw = await readRequestBody(req, MAX_AUTH_BODY_BYTES);
       const body = safeJsonParse<{
         currentPassword?: string;
         newPassword?: string;
@@ -420,7 +482,7 @@ export async function handleApiRequest(
 
     // 3. PUT /api/state — Fusión aislada por empresa + RBAC estricto + bitácora append-only
     if (method === 'PUT' && pathname === '/api/state') {
-      const raw = await readRequestBody(req);
+      const raw = await readRequestBody(req, MAX_BATCH_BODY_BYTES);
       const body = safeJsonParse<{ state?: FiscalDatabaseState }>(raw);
       if (!body?.state || !Array.isArray(body.state.empresas)) {
         sendJson(res, 400, { ok: false, error: 'Estructura de estado fiscal inválida.' });
@@ -457,6 +519,7 @@ export async function handleApiRequest(
         return true;
       }
 
+      clearEfirmaVault();
       const resetFull = backendStorage.resetState();
       sendJson(res, 200, { ok: true, state: filterStateForUser(resetFull, sessionUser) });
       return true;
@@ -491,7 +554,7 @@ export async function handleApiRequest(
 
     // 6. POST /api/efirma/upload — Validación criptográfica real X.509 + PKCS#8 (.cer/.key)
     if (method === 'POST' && pathname === '/api/efirma/upload') {
-      const raw = await readRequestBody(req);
+      const raw = await readRequestBody(req, MAX_EFIRMA_BODY_BYTES);
       const body = safeJsonParse<{
         empresaId?: string;
         cerFileName: string;
@@ -703,7 +766,7 @@ export async function handleApiRequest(
 
     // 10. POST /api/sat/import-batch — Importación masiva aislada por empresa
     if (method === 'POST' && pathname === '/api/sat/import-batch') {
-      const raw = await readRequestBody(req);
+      const raw = await readRequestBody(req, MAX_BATCH_BODY_BYTES);
       const body = safeJsonParse<{
         empresaId?: string;
         sourceLabel?: string;
@@ -738,6 +801,7 @@ export async function handleApiRequest(
         body.items,
         body.sourceLabel || 'Carga masiva XML/ZIP',
         sessionUser.nombre,
+        access.rol,
       );
       const saved = backendStorage.saveState(result.nextState);
       sendJson(res, 200, {
@@ -826,16 +890,152 @@ export async function handleApiRequest(
       return true;
     }
 
+    // 13. POST /api/documentos/upload-pdf — Carga segura de PDF oficial validando firma mágica %PDF-
+    if (method === 'POST' && pathname === '/api/documentos/upload-pdf') {
+      const raw = await readRequestBody(req, MAX_PDF_UPLOAD_BODY_BYTES);
+      const body = safeJsonParse<{
+        empresaId?: string;
+        tipo?: TipoDocumentoFiscal;
+        fileName?: string;
+        pdfBase64?: string;
+      }>(raw);
+
+      if (!body?.tipo || !VALID_DOC_TIPOS.has(body.tipo) || !body.pdfBase64) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Se requiere un tipo de documento válido y el contenido del archivo PDF.',
+        });
+        return true;
+      }
+
+      const cleanName = sanitizeFileName(body.fileName || `${body.tipo}.pdf`);
+      if (!cleanName.toLowerCase().endsWith('.pdf')) {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'Únicamente se admiten archivos con extensión .pdf.',
+        });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, body.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const pdfBuffer = Buffer.from(body.pdfBase64, 'base64');
+      if (pdfBuffer.length < 64 || pdfBuffer.length > 12 * 1024 * 1024) {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'El archivo PDF está vacío o excede el tamaño máximo permitido (12 MB).',
+        });
+        return true;
+      }
+
+      // Verificar cabecera mágica real %PDF- (0x25 0x50 0x44 0x46 0x2D) contra HTML/scripts renombrados
+      const magicHeader = pdfBuffer.subarray(0, 5).toString('ascii');
+      if (magicHeader !== '%PDF-') {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'Archivo rechazado por seguridad: el contenido binario no corresponde a un documento PDF válido (%PDF-).',
+        });
+        return true;
+      }
+
+      if (!fs.existsSync(DOCS_STORAGE_DIR)) {
+        fs.mkdirSync(DOCS_STORAGE_DIR, { recursive: true });
+      }
+      const targetFile = path.join(DOCS_STORAGE_DIR, `${access.empresaId}_${body.tipo}.pdf`);
+      const tmpFile = `${targetFile}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpFile, pdfBuffer, { mode: 0o600 });
+      fs.renameSync(tmpFile, targetFile);
+
+      const pdfUrl = `/api/documentos/pdf?empresaId=${encodeURIComponent(access.empresaId)}&tipo=${encodeURIComponent(body.tipo)}&v=${Date.now()}`;
+      sendJson(res, 200, {
+        ok: true,
+        pdfUrl,
+        fileName: cleanName,
+      });
+      return true;
+    }
+
+    // 14. GET /api/documentos/pdf — Entrega same-origin autenticada y aislada de PDFs verificados
+    if (method === 'GET' && pathname === '/api/documentos/pdf') {
+      const tipo = String(parsedUrl.searchParams.get('tipo') || '').trim() as TipoDocumentoFiscal;
+      if (!VALID_DOC_TIPOS.has(tipo)) {
+        sendJson(res, 400, { ok: false, error: 'Tipo de documento inválido.' });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const targetFile = path.join(DOCS_STORAGE_DIR, `${access.empresaId}_${tipo}.pdf`);
+      if (!fs.existsSync(targetFile)) {
+        sendJson(res, 404, { ok: false, error: 'Documento PDF no encontrado en el repositorio.' });
+        return true;
+      }
+
+      const buf = fs.readFileSync(targetFile);
+      if (buf.length < 5 || buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        sendJson(res, 422, { ok: false, error: 'Archivo PDF inválido.' });
+        return true;
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+      );
+      res.setHeader('Content-Disposition', `inline; filename="${access.empresaId}_${tipo}.pdf"`);
+      res.end(buf);
+      return true;
+    }
+
     sendJson(res, 404, { ok: false, error: 'Recurso no encontrado.' });
     return true;
   } catch (err) {
-    const safeMsg =
-      err instanceof Error && err.message.includes('excede el límite')
-        ? err.message
-        : 'Error interno al procesar la solicitud.';
+    if (err instanceof PayloadTooLargeError) {
+      res.setHeader('Connection', 'close');
+      sendJson(res, 413, {
+        ok: false,
+        error: err.message,
+      });
+      return true;
+    }
     sendJson(res, 500, {
       ok: false,
-      error: safeMsg,
+      error: 'Error interno al procesar la solicitud.',
     });
     return true;
   }
