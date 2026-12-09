@@ -69,23 +69,23 @@ export const CfdiDetailModal: React.FC = () => {
     conceptos.length > 0
       ? conceptos
       : [
-          {
-            id: 'con-fallback',
-            uuid: cfdi.uuid,
-            clave_prod_serv: '84111506',
-            descripcion:
-              cfdi.tipo === 'P'
-                ? 'Pago (Complemento para recepción de pagos 2.0)'
-                : cfdi.tipo === 'N'
-                  ? 'Pago de nómina'
-                  : 'Concepto general del comprobante fiscal',
-            cantidad: 1,
-            unidad: 'ACT',
-            valor_unitario: cfdi.subtotal,
-            importe: cfdi.subtotal,
-            objeto_imp: '02' as const,
-          },
-        ];
+        {
+          id: 'con-fallback',
+          uuid: cfdi.uuid,
+          clave_prod_serv: '84111506',
+          descripcion:
+            cfdi.tipo === 'P'
+              ? 'Pago (Complemento para recepción de pagos 2.0)'
+              : cfdi.tipo === 'N'
+                ? 'Pago de nómina'
+                : 'Concepto general del comprobante fiscal',
+          cantidad: 1,
+          unidad: 'ACT',
+          valor_unitario: cfdi.subtotal,
+          importe: cfdi.subtotal,
+          objeto_imp: '02' as const,
+        },
+      ];
 
   const handleCopyUuid = () => {
     void navigator.clipboard?.writeText(cfdi.uuid);
@@ -116,9 +116,8 @@ export const CfdiDetailModal: React.FC = () => {
   return (
     <div className="no-print animate-modal-backdrop fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-[2px]">
       <div
-        className={`animate-drawer-right flex h-full w-full flex-col bg-white shadow-2xl transition-[max-width] duration-200 ${
-          expanded ? 'max-w-5xl' : 'max-w-2xl'
-        }`}
+        className={`animate-drawer-right flex h-full w-full flex-col bg-white shadow-2xl transition-[max-width] duration-200 ${expanded ? 'max-w-5xl' : 'max-w-2xl'
+          }`}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -276,7 +275,6 @@ export const CfdiDetailModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Datos fiscales y pago */}
           <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-3">
             <div>
               <span className="text-[11px] text-slate-500">Fecha de emisión</span>
@@ -370,17 +368,15 @@ export const CfdiDetailModal: React.FC = () => {
                   </p>
                 </div>
                 <div
-                  className={`rounded-xl border px-3 py-2 ${
-                    balanceInfo.saldoMxn > 0.5
+                  className={`rounded-xl border px-3 py-2 ${balanceInfo.saldoMxn > 0.5
                       ? 'border-amber-200 bg-amber-50/50'
                       : 'border-slate-200 bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <span className="text-[11px] font-medium text-slate-600">Pendiente de pago</span>
                   <p
-                    className={`text-sm font-bold ${
-                      balanceInfo.saldoMxn > 0.5 ? 'text-amber-800' : 'text-slate-800'
-                    }`}
+                    className={`text-sm font-bold ${balanceInfo.saldoMxn > 0.5 ? 'text-amber-800' : 'text-slate-800'
+                      }`}
                   >
                     <Money value={balanceInfo.saldoMxn} />
                   </p>
@@ -401,11 +397,10 @@ export const CfdiDetailModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setConceptosView('tarjetas')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 cursor-pointer ${
-                      conceptosView === 'tarjetas'
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 cursor-pointer ${conceptosView === 'tarjetas'
                         ? 'bg-white text-blue-700 shadow-2xs'
                         : 'text-slate-600'
-                    }`}
+                      }`}
                   >
                     <LayoutGrid className="h-3 w-3" />
                     Tarjetas
@@ -413,11 +408,10 @@ export const CfdiDetailModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setConceptosView('tabla')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 cursor-pointer ${
-                      conceptosView === 'tabla'
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 cursor-pointer ${conceptosView === 'tabla'
                         ? 'bg-white text-blue-700 shadow-2xs'
                         : 'text-slate-600'
-                    }`}
+                      }`}
                   >
                     <List className="h-3 w-3" />
                     Tabla
