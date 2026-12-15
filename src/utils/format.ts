@@ -104,7 +104,7 @@ export function getLastDayOfMonth(yearMonth: string): string {
   return `${yStr}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 }
 
-export const MESES_ES = getMesesForYear('2026');
+export const MESES_ES = getMesesForYear(String(new Date().getFullYear()));
 
 export const CATALOGO_TIPO_CFDI: Record<string, string> = {
   I: 'Ingreso',
@@ -178,7 +178,33 @@ export const CATALOGO_ROLES: Record<
   },
 };
 
-export function daysUntil(isoDate: string, referenceDate = '2026-11-19'): number {
+/** Fecha local de hoy en formato AAAA-MM-DD. */
+export function todayIso(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/** Periodo actual AAAA-MM. */
+export function currentPeriodo(): string {
+  return todayIso().slice(0, 7);
+}
+
+/** Ejercicio actual AAAA. */
+export function currentYear(): string {
+  return todayIso().slice(0, 4);
+}
+
+/** Primer y último día del mes actual. */
+export function currentMonthRange(): { ini: string; fin: string } {
+  const d = new Date();
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const p = currentPeriodo();
+  return { ini: `${p}-01`, fin: `${p}-${String(last).padStart(2, '0')}` };
+}
+
+export function daysUntil(isoDate: string, referenceDate = todayIso()): number {
   const target = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
   const ref = new Date(`${referenceDate}T00:00:00`);
   return Math.ceil((target.getTime() - ref.getTime()) / (1000 * 60 * 60 * 24));
