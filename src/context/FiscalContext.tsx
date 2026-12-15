@@ -211,6 +211,7 @@ interface FiscalContextValue {
     empresaId: string,
     payload: Omit<Empresa, 'id' | 'favorita' | 'ultimo_acceso'>,
   ) => void;
+  setCoeficienteUtilidad: (empresaId: string, coeficiente: number | null) => void;
   clearEmpresaCfdis: (empresaId?: string) => void;
   updateEfirma: (payload: {
     numero_serie: string;
@@ -230,6 +231,8 @@ interface FiscalContextValue {
       conceptos: CfdiConcepto[];
       relaciones: CfdiRelacion[];
       pagos?: CfdiPago[];
+      xml?: string;
+      fileName?: string;
     }>,
     options?: { empresaId?: string; sourceLabel?: string },
   ) => void;
@@ -762,6 +765,31 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, showToast, updateDb],
   );
 
+  const setCoeficienteUtilidad = useCallback(
+    (empresaId: string, coeficiente: number | null) => {
+      const valido =
+        coeficiente !== null && Number.isFinite(coeficiente) && coeficiente > 0 && coeficiente < 1
+          ? Number(coeficiente.toFixed(4))
+          : null;
+      updateDb((prev) => ({
+        ...prev,
+        empresas: prev.empresas.map((e) =>
+          e.id === empresaId ? { ...e, coeficiente_utilidad: valido ?? undefined } : e,
+        ),
+        bitacora: addBitacora(
+          prev,
+          'Coeficiente de utilidad',
+          'Impuestos ISR',
+          valido !== null
+            ? `Se capturó coeficiente de utilidad ${valido}.`
+            : 'Se eliminó el coeficiente de utilidad.',
+          empresaId,
+        ),
+      }));
+    },
+    [updateDb],
+  );
+
   const updateEmpresa = useCallback(
     (empresaId: string, payload: Omit<Empresa, 'id' | 'favorita' | 'ultimo_acceso'>) => {
       const cleanRfc = payload.rfc.trim() ? sanitizeRfcInput(payload.rfc) : '';
@@ -802,40 +830,17 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (empresaId?: string) => {
       const targetId = empresaId || activeEmpresa.id;
       const emp = db.empresas.find((e) => e.id === targetId);
-      updateDb((prev) => {
-        const removedUuids = new Set(
-          prev.cfdis.filter((c) => c.empresa_id === targetId).map((c) => c.uuid),
-        );
-        return {
-          ...prev,
-          cfdis: prev.cfdis.filter((c) => c.empresa_id !== targetId),
-          conceptos: prev.conceptos.filter((con) => !removedUuids.has(con.uuid)),
-          relaciones: prev.relaciones.filter((r) => r.empresa_id !== targetId),
-          pagos: prev.pagos.filter((p) => p.empresa_id !== targetId),
-          ajustes: prev.ajustes.filter((a) => a.empresa_id !== targetId),
-          descargas: prev.descargas.filter((d) => d.empresa_id !== targetId),
-          consumos: prev.consumos.map((c) =>
-            c.empresa_id === targetId
-              ? {
-                  ...c,
-                  cfdi_historicos: 0,
-                  almacenamiento_mb: 0,
-                  desglose_anual: [{ anio: '2026', cantidad: 0 }],
-                }
-              : c,
-          ),
-          bitacora: addBitacora(
-            prev,
-            'Limpieza de comprobantes',
-            'Sincronización',
-            `Se vaciaron ${removedUuids.size} comprobantes de ${emp?.rfc || targetId}.`,
-            targetId,
-          ),
-        };
+      const actor = { rol: currentUser.rol, usuario: currentUser.nombre, empresaId: targetId };
+      void fiscalRepository.clearEmpresaCfdisOnBackend(targetId, actor).then((res) => {
+        if (res.ok && res.state) {
+          setDb(res.state);
+          showToast(`Se eliminaron ${res.removed ?? 0} comprobantes de ${emp?.rfc || ''}`);
+          return;
+        }
+        showToast(res.error || 'No fue posible eliminar los comprobantes en el servidor');
       });
-      showToast(`Comprobantes de ${emp?.rfc || ''} eliminados correctamente`);
     },
-    [activeEmpresa.id, db.empresas, showToast, updateDb],
+    [activeEmpresa.id, currentUser.nombre, currentUser.rol, db.empresas, showToast],
   );
 
   const updateEfirma = useCallback(
@@ -985,7 +990,9 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Consulta de sincronización registrada correctamente');
         return;
       }
-      showToast('No fue posible conectar con el servicio SAT en este momento.');
+      showToast(
+        ('error' in res && res.error) || 'No fue posible conectar con el servicio SAT en este momento.',
+      );
     });
   }, [activeEmpresa.id, currentUser.nombre, currentUser.rol, showToast]);
 
@@ -1014,7 +1021,9 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           showToast(`Solicitud histórica registrada para los ejercicios ${years.join(', ')}`);
           return;
         }
-        showToast('No fue posible registrar la solicitud histórica en el servidor');
+        showToast(
+          ('error' in res && res.error) || 'No fue posible registrar la solicitud histórica en el servidor',
+        );
       });
     },
     [activeEmpresa.id, currentUser.nombre, currentUser.rol, showToast],
@@ -1027,85 +1036,38 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         conceptos: CfdiConcepto[];
         relaciones: CfdiRelacion[];
         pagos?: CfdiPago[];
+        xml?: string;
+        fileName?: string;
       }>,
       options?: { empresaId?: string; sourceLabel?: string },
     ) => {
       if (items.length === 0) return;
       const targetEmpresaId = options?.empresaId || activeEmpresa.id;
       const label = options?.sourceLabel || 'Carga manual XML/ZIP';
-
-      updateDb((prev) => {
-        const existing = new Set(prev.cfdis.map((c) => c.uuid.toUpperCase()));
-        const newCfdis: Cfdi[] = [];
-        const newConceptos: CfdiConcepto[] = [];
-        const newRels: CfdiRelacion[] = [];
-        const newPagos: CfdiPago[] = [];
-
-        for (const it of items) {
-          const upperUuid = it.cfdi.uuid.toUpperCase();
-          if (existing.has(upperUuid)) continue;
-          existing.add(upperUuid);
-          newCfdis.push({ ...it.cfdi, empresa_id: targetEmpresaId });
-          newConceptos.push(...it.conceptos);
-          newRels.push(...it.relaciones.map((r) => ({ ...r, empresa_id: targetEmpresaId })));
-          if (it.pagos && it.pagos.length > 0) {
-            newPagos.push(...it.pagos.map((p) => ({ ...p, empresa_id: targetEmpresaId })));
+      const actor = { rol: currentUser.rol, usuario: currentUser.nombre, empresaId: targetEmpresaId };
+      // La carga se guarda SOLO en el servidor (upsert por UUID); el navegador no escribe CFDIs por PUT
+      const xmls = items
+        .filter((it) => typeof it.xml === 'string' && it.xml.length > 0)
+        .map((it) => ({ name: it.fileName || `${it.cfdi.uuid}.xml`, xml: it.xml as string }));
+      if (xmls.length === 0) {
+        showToast('Solo se pueden importar archivos XML originales');
+        return;
+      }
+      void fiscalRepository
+        .importBatchOnBackend(targetEmpresaId, xmls, label, actor)
+        .then((res) => {
+          if (res.ok && res.state) {
+            setDb(res.state);
+            const rech = res.rechazados?.length ?? 0;
+            showToast(
+              `Se importaron ${res.importedCount ?? 0} comprobante(s) nuevos${rech > 0 ? ` · ${rech} rechazado(s) por el servidor` : ''}`,
+            );
+            return;
           }
-        }
-
-        if (newCfdis.length === 0) return prev;
-
-        const emitidos = newCfdis.filter((c) => c.direccion === 'E').length;
-        const recibidos = newCfdis.filter((c) => c.direccion === 'R').length;
-        const fechas = newCfdis.map((c) => c.fecha_fiscal).sort();
-
-        const manualLog: DescargaSat = {
-          id: `desc-man-${Date.now()}`,
-          empresa_id: targetEmpresaId,
-          periodo: label,
-          tipo: emitidos > 0 && recibidos > 0 ? 'ambos' : emitidos > 0 ? 'emitidos' : 'recibidos',
-          formato: 'xml',
-          fecha_ini: fechas[0] || new Date().toISOString().slice(0, 10),
-          fecha_fin: fechas[fechas.length - 1] || new Date().toISOString().slice(0, 10),
-          id_solicitud_sat: `CARGA-MANUAL-${newCfdis.length}XML`,
-          estado: 'Completada',
-          cfdi_emitidos: emitidos,
-          cfdi_recibidos: recibidos,
-          inicio: new Date().toISOString(),
-          fin: new Date().toISOString(),
-          error: null,
-        };
-
-        return {
-          ...prev,
-          cfdis: [...newCfdis, ...prev.cfdis],
-          conceptos: [...newConceptos, ...prev.conceptos],
-          relaciones: [...newRels, ...prev.relaciones],
-          pagos: [...newPagos, ...prev.pagos],
-          descargas: [manualLog, ...prev.descargas],
-          consumos: prev.consumos.map((c) =>
-            c.empresa_id === targetEmpresaId
-              ? {
-                  ...c,
-                  cfdi_historicos: c.cfdi_historicos + newCfdis.length,
-                  almacenamiento_mb: Number(
-                    (c.almacenamiento_mb + Math.max(0.1, newCfdis.length * 0.02)).toFixed(1),
-                  ),
-                }
-              : c,
-          ),
-          bitacora: addBitacora(
-            prev,
-            label,
-            'Sincronización',
-            `Se incorporaron ${newCfdis.length} CFDI (${emitidos} emitidos, ${recibidos} recibidos, ${newPagos.length} doctos REP) validados por RFC y UUID.`,
-            targetEmpresaId,
-          ),
-        };
-      });
-      showToast(`Se importaron ${items.length} comprobante(s) validados`);
+          showToast(res.error || 'No fue posible guardar los comprobantes en el servidor');
+        });
     },
-    [activeEmpresa, showToast, updateDb],
+    [activeEmpresa.id, currentUser.nombre, currentUser.rol, showToast],
   );
 
   const setImpuestoAjuste = useCallback(
@@ -1343,29 +1305,14 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const downloadMissingFromSat = useCallback(
     (uuids: string[]) => {
       if (uuids.length === 0) return;
-      const set = new Set(uuids);
-      updateDb((prev) => ({
-        ...prev,
-        cfdis: prev.cfdis.map((c) =>
-          set.has(c.uuid)
-            ? {
-                ...c,
-                solo_en_sat: false,
-                xml_path: `sat/${activeEmpresa.rfc}/2026/11/${c.uuid}.xml`,
-              }
-            : c,
-        ),
-        bitacora: addBitacora(
-          prev,
-          'Descarga de faltantes Visor SAT',
-          'Visor SAT',
-          `Se descargaron ${uuids.length} XML faltante(s) para conciliar contra el SAT.`,
-        ),
-      }));
-      showToast(`${uuids.length} comprobante(s) faltante(s) descargado(s) — conciliación actualizada`);
+      // Sin conexión real al SAT no se marca nada como descargado
+      showToast(
+        `Para incorporar ${uuids.length} CFDI faltante(s) descarga sus XML del portal del SAT y súbelos en Sincronización › Carga manual.`,
+      );
     },
-    [activeEmpresa, showToast, updateDb],
+    [showToast],
   );
+
 
   const incrementAiQueries = useCallback(() => {
     updateDb((prev) => ({
@@ -1629,6 +1576,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleFavorita,
         addEmpresa,
         updateEmpresa,
+        setCoeficienteUtilidad,
         clearEmpresaCfdis,
         updateEfirma,
         inviteUsuario,
