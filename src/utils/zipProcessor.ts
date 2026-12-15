@@ -20,6 +20,9 @@ export interface ImportedCfdiBundle {
   conceptos: CfdiConcepto[];
   relaciones: CfdiRelacion[];
   pagos: CfdiPago[];
+  /** XML original timbrado; el servidor lo vuelve a leer y lo guarda tal cual. */
+  xml: string;
+  fileName: string;
 }
 
 export interface FileImportEntry {
@@ -159,6 +162,8 @@ export async function processXmlBatchForEmpresa(
         conceptos: parsed.conceptos || [],
         relaciones: parsed.relaciones || [],
         pagos: pagosList,
+        xml: item.xml,
+        fileName: item.name,
       });
 
       if (parsed.cfdi.direccion === 'E') emitidosCount++;
