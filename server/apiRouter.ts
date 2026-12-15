@@ -21,11 +21,10 @@ import {
 } from './crypto/efirmaVault';
 import {
   buildSatAuthSoapEnvelope,
-  executeHistoricalSatJobOnServer,
-  executeSatSyncJobOnServer,
   importCfdiBatchOnServer,
 } from './sat/satWebService';
 import { syncAspelPendingOnServer } from './contable/aspelSaeConnector';
+import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXml, storeOriginalXml } from './sat/xmlImport';
 import {
   authenticateCredentials,
   changeUserPassword,
@@ -525,6 +524,52 @@ export async function handleApiRequest(
       return true;
     }
 
+    // 4b. POST /api/empresa/clear-cfdis — Vaciar comprobantes de UNA empresa (solo su propietario)
+    if (method === 'POST' && pathname === '/api/empresa/clear-cfdis') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const target = access.empresaId;
+      const removedUuids = new Set(state.cfdis.filter((c) => c.empresa_id === target).map((c) => c.uuid));
+      const nowIso = new Date().toISOString();
+      const nextState = {
+        ...state,
+        cfdis: state.cfdis.filter((c) => c.empresa_id !== target),
+        conceptos: state.conceptos.filter((con) => !removedUuids.has(con.uuid)),
+        relaciones: state.relaciones.filter((r) => r.empresa_id !== target),
+        pagos: state.pagos.filter((pg) => pg.empresa_id !== target),
+        ajustes: state.ajustes.filter((a) => a.empresa_id !== target),
+        descargas: state.descargas.filter((d) => d.empresa_id !== target),
+        bitacora: [
+          {
+            id: `bit-clear-${Date.now()}`,
+            empresa_id: target,
+            usuario: sessionUser.nombre,
+            rol: 'propietario' as const,
+            modulo: 'Sincronización',
+            accion: 'Limpieza de comprobantes',
+            detalle: `Se eliminaron ${removedUuids.size} comprobantes de ${access.empresa.rfc}.`,
+            fecha: nowIso,
+          },
+          ...state.bitacora,
+        ],
+      };
+      const saved = backendStorage.saveState(nextState);
+      deleteEmpresaXmls(target);
+      sendJson(res, 200, { ok: true, removed: removedUuids.size, state: filterStateForUser(saved, sessionUser) });
+      return true;
+    }
+
     // 5. GET /api/efirma/status — Estado de bóveda AES-256-GCM (aislado por empresa, solo propietario)
     if (method === 'GET' && pathname === '/api/efirma/status') {
       const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
@@ -685,18 +730,10 @@ export async function handleApiRequest(
         return true;
       }
 
-      const { nextState, newLog, soapPreview } = executeSatSyncJobOnServer(
-        state,
-        access.empresaId,
-        sessionUser.nombre,
-      );
-      const saved = backendStorage.saveState(nextState);
-
-      sendJson(res, 200, {
-        ok: true,
-        log: newLog,
-        soapPreview,
-        state: filterStateForUser(saved, sessionUser),
+      // Sin conexión real al Web Service del SAT no se registran descargas ni conteos simulados
+      sendJson(res, 501, {
+        ok: false,
+        error: 'La descarga automática del SAT todavía no está conectada (falta implementar la firma RSA de la e.firma y las llamadas al Web Service). Mientras tanto usa Carga manual de XML/ZIP.',
       });
       return true;
     }
@@ -744,22 +781,10 @@ export async function handleApiRequest(
         return true;
       }
 
-      const validYears = Array.isArray(body?.years)
-        ? body.years.filter((y) => Number.isInteger(y) && y >= 2015 && y <= 2030)
-        : [];
-      const years = validYears.length > 0 ? validYears : [2025];
-
-      const { nextState, requestsCreated } = executeHistoricalSatJobOnServer(
-        state,
-        access.empresaId,
-        years,
-        sessionUser.nombre,
-      );
-      const saved = backendStorage.saveState(nextState);
-      sendJson(res, 200, {
-        ok: true,
-        requestsCreated,
-        state: filterStateForUser(saved, sessionUser),
+      // Sin conexión real al Web Service del SAT no se registran solicitudes históricas simuladas
+      sendJson(res, 501, {
+        ok: false,
+        error: 'La descarga automática del SAT todavía no está conectada (falta implementar la firma RSA de la e.firma y las llamadas al Web Service). Mientras tanto usa Carga manual de XML/ZIP.',
       });
       return true;
     }
@@ -770,11 +795,11 @@ export async function handleApiRequest(
       const body = safeJsonParse<{
         empresaId?: string;
         sourceLabel?: string;
-        items?: Parameters<typeof importCfdiBatchOnServer>[2];
+        xmls?: Array<{ name?: string; xml?: string }>;
       }>(raw);
 
-      if (!body?.items || !Array.isArray(body.items)) {
-        sendJson(res, 400, { ok: false, error: 'Lista de comprobantes inválida.' });
+      if (!body?.xmls || !Array.isArray(body.xmls) || body.xmls.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'Envía los archivos XML originales (campo xmls).' });
         return true;
       }
 
@@ -788,18 +813,26 @@ export async function handleApiRequest(
       const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
         'propietario',
         'contador',
-        'pagos',
       ]);
       if (!access.ok) {
         sendJson(res, access.statusCode, { ok: false, error: access.error });
         return true;
       }
 
+      // El servidor vuelve a leer cada XML: no se aceptan importes calculados por el navegador
+      const existing = new Set(
+        state.cfdis.filter((c) => c.empresa_id === access.empresaId).map((c) => c.uuid.toUpperCase()),
+      );
+      const parsed = parseXmlBatchOnServer(access.empresa, existing, body.xmls);
+      for (const it of parsed.items) {
+        storeOriginalXml(access.empresaId, it.cfdi.uuid, it.xml);
+      }
+
       const result = importCfdiBatchOnServer(
         state,
         access.empresaId,
-        body.items,
-        body.sourceLabel || 'Carga masiva XML/ZIP',
+        parsed.items.map(({ xml: _xml, ...rest }) => rest),
+        sanitizeFileName(body.sourceLabel || 'Carga masiva XML/ZIP').slice(0, 80) || 'Carga masiva XML/ZIP',
         sessionUser.nombre,
         access.rol,
       );
@@ -809,8 +842,45 @@ export async function handleApiRequest(
         importedCount: result.importedCount,
         emitidosCount: result.emitidosCount,
         recibidosCount: result.recibidosCount,
+        rechazados: parsed.rechazados.slice(0, 200),
         state: filterStateForUser(saved, sessionUser),
       });
+      return true;
+    }
+
+    // 10b. GET /api/cfdi/xml — Descarga del XML ORIGINAL timbrado (con sello SAT)
+    if (method === 'GET' && pathname === '/api/cfdi/xml') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      const uuid = String(parsedUrl.searchParams.get('uuid') || '').trim().toUpperCase();
+      if (!empInput.ok || !uuid) {
+        sendJson(res, 400, { ok: false, error: 'Parámetros inválidos.' });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'pagos',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const xml = readOriginalXml(access.empresaId, uuid);
+      if (!xml) {
+        sendJson(res, 404, {
+          ok: false,
+          error: 'No hay XML original guardado para este CFDI. Vuelve a cargarlo desde Sincronización.',
+        });
+        return true;
+      }
+      applyBackendSecurityHeaders(res);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${uuid}.xml"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.end(xml);
       return true;
     }
 
@@ -822,7 +892,7 @@ export async function handleApiRequest(
         return true;
       }
 
-      const periodo = (parsedUrl.searchParams.get('periodo') || '2026-10').trim();
+      const periodo = (parsedUrl.searchParams.get('periodo') || new Date().toISOString().slice(0, 7)).trim();
       if (!SAFE_PERIODO_RE.test(periodo)) {
         sendJson(res, 400, { ok: false, error: 'Formato de periodo inválido (esperado YYYY-MM).' });
         return true;
