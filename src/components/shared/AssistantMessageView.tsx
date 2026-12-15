@@ -64,7 +64,8 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   isIndicatorSaved = false,
   onSaveIndicator,
 }) => {
-  const { ocultarMontos, navigate, openCfdiDetail } = useFiscal();
+  const { ocultarMontos, navigate, openCfdiDetail, runAssistantPendingAction, currentUser } = useFiscal();
+  const puedeAplicar = currentUser.rol === 'propietario' || currentUser.rol === 'contador';
 
   const isUser = message.sender === 'user';
   const lines = message.text.split('\n');
@@ -117,7 +118,16 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
 
         {message.offTopic && (
           <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100/80 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
-            <ShieldAlert className="h-3 w-3" /> IA dedicada solo al Módulo Fiscal SAT
+            <ShieldAlert className="h-3 w-3" />{' '}
+            {message.vistaConsultada === 'Permisos por rol'
+              ? 'Acceso restringido por rol'
+              : 'Asistente dedicado solo al Módulo Fiscal SAT'}
+          </div>
+        )}
+
+        {message.esAlerta && (
+          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-semibold text-red-800">
+            <ShieldAlert className="h-3 w-3" /> Avisos automáticos
           </div>
         )}
 
@@ -280,6 +290,32 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
                 Ir a Indicadores
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Cómo se calcularon las cifras */}
+        {message.fuente && !isUser && (
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-snug text-slate-600">
+            <span className="font-semibold text-slate-700">Cómo se calculó: </span>
+            {message.fuente}
+          </div>
+        )}
+
+        {/* Acción que modifica datos: requiere confirmación */}
+        {message.pendingAction && !isUser && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+            <span className="text-[11px] text-amber-900">{message.pendingAction.descripcion}</span>
+            {puedeAplicar ? (
+              <button
+                type="button"
+                onClick={() => runAssistantPendingAction(message.id, message.pendingAction!)}
+                className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <CheckCircle2 className="h-3 w-3" /> {message.pendingAction.label}
+              </button>
+            ) : (
+              <span className="text-[11px] font-semibold text-amber-900">Requiere perfil de Contabilidad</span>
+            )}
           </div>
         )}
 
