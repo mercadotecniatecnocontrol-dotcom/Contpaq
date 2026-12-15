@@ -36,6 +36,8 @@ import {
   getAvailableYears,
   getLastDayOfMonth,
   shortUuid,
+  currentMonthRange,
+  currentYear,
 } from '../utils/format';
 import {
   downloadMultipleCfdisBundle,
@@ -239,8 +241,8 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
   const defaultCols = direccion === 'E' ? DEFAULT_VISIBLE_EMITIDOS : DEFAULT_VISIBLE_RECIBIDOS;
   const colStorageKey = `tecnocontrol_cols_cfdi_v3_${direccion}`;
 
-  const [fechaIni, setFechaIni] = useState('2026-10-01');
-  const [fechaFin, setFechaFin] = useState('2026-11-30');
+  const [fechaIni, setFechaIni] = useState(currentMonthRange().ini);
+  const [fechaFin, setFechaFin] = useState(currentMonthRange().fin);
   const [estatusTab, setEstatusTab] = useState<'todos' | 'vigente' | 'cancelado' | 'en_cancelacion'>(
     'todos',
   );
@@ -373,7 +375,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
 
   // Tarjetas por tipo: periodo seleccionado vs acumulado del ejercicio (monto y conteo en ambos)
   const cardStats = useMemo(() => {
-    const yearPrefix = fechaFin.slice(0, 4) || '2026';
+    const yearPrefix = fechaFin.slice(0, 4) || currentYear();
     return TIPO_CARDS.map((card) => {
       const customLabel = card.tipo === 'I' && direccion === 'R' ? 'Gastos' : card.label;
       const ofTypeYear = baseCfdis.filter(
@@ -573,8 +575,8 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
   const activeAdvCount = appliedRules.filter((r) => r.value.trim() !== '').length + (soloConAlertas ? 1 : 0);
 
   const handleResetAllFilters = () => {
-    setFechaIni('2026-10-01');
-    setFechaFin('2026-11-30');
+    setFechaIni(currentMonthRange().ini);
+    setFechaFin(currentMonthRange().fin);
     setEstatusTab('todos');
     setMetodoFilter('ALL');
     setTipoFilter('ALL');
@@ -758,7 +760,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
     fechaIni.slice(0, 4) === fechaFin.slice(0, 4) && availableYears.includes(fechaIni.slice(0, 4))
       ? fechaIni.slice(0, 4)
       : 'ALL';
-  const activePresetYear = selectedYearFilter === 'ALL' ? availableYears[0] || '2026' : selectedYearFilter;
+  const activePresetYear = selectedYearFilter === 'ALL' ? availableYears[0] || currentYear() : selectedYearFilter;
 
   const applyPresetRange = (preset: 'nov' | 'oct' | 'year' | 'all') => {
     if (preset === 'nov') {
