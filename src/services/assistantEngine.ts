@@ -369,7 +369,7 @@ const PORTAL_DIRECTORY: PortalDirectoryEntry[] = [
     route: 'isr',
     menuUbicacion: 'Menú lateral → Impuestos → Impuestos ISR',
     roles: 'Propietario, Contador y Consulta',
-    queEncuentra: 'Ingresos cobrados y deducciones autorizadas (excluyendo automáticamente cancelados, uso S01 y 69-B definitivo) con interruptores de ajuste.',
+    queEncuentra: 'Ingresos nominales devengados, pago provisional con coeficiente de utilidad y deducciones informativas (excluyendo automáticamente cancelados, uso S01 y 69-B definitivo) con interruptores de ajuste.',
   },
   {
     id: 10,
@@ -534,7 +534,7 @@ export function runAssistantQuery(
 
   // Resolver periodo y año usando meses detectados por NLU + memoria conversacional
   const years = getAvailableYears(companyCfdis);
-  const year = intent.year || memory.lastYear || years[0] || '2026';
+  const year = intent.year || memory.lastYear || years[0] || String(new Date().getFullYear());
   let periodo = memory.lastPeriodo || `${year}-10`;
   let periodoLabel = `octubre de ${year}`;
   let explicitMonth = false;
@@ -1255,12 +1255,12 @@ export function runAssistantQuery(
       return makeReply(
         {
           vistaConsultada: `Impuestos ISR (${periodo})`,
-          text: `En **${periodoLabel}**, **${empresa.razon_social}** registra ingresos efectivamente cobrados por **${formatMoney(isr.totalIngresos, ocultarMontos)}** y deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** (base preliminar de **${formatMoney(isr.baseEstimada, ocultarMontos)}**).${excluidos.length > 0 ? `\n\n• **Exclusiones aplicadas (${excluidos.length}):** ${excluidos.map((e) => `**${e.cfdi.serie}-${e.cfdi.folio}** (${e.cfdi.nombre_emisor}: ${e.motivo_exclusion || 'excluido'})`).join('; ')}.` : ''}\n\nPuede revisar el detalle por factura o activar/desactivar deducciones con motivo contable en **Impuestos ISR** (\`#fiscal/isr\` · Menú lateral → Impuestos → ISR cobrado).`,
+          text: `En **${periodoLabel}**, **${empresa.razon_social}** registra ingresos nominales devengados por **${formatMoney(isr.totalIngresos, ocultarMontos)}** y deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** (base preliminar de **${formatMoney(isr.baseEstimada, ocultarMontos)}**).${excluidos.length > 0 ? `\n\n• **Exclusiones aplicadas (${excluidos.length}):** ${excluidos.map((e) => `**${e.cfdi.serie}-${e.cfdi.folio}** (${e.cfdi.nombre_emisor}: ${e.motivo_exclusion || 'excluido'})`).join('; ')}.` : ''}\n\nPuede revisar el detalle por factura o activar/desactivar deducciones con motivo contable en **Impuestos ISR** (\`#fiscal/isr\` · Menú lateral → Impuestos → ISR).`,
           table: {
             exportName: `ISR_${empresa.rfc}_${periodo}`,
             headers: ['Concepto ISR', 'Comprobantes activos', 'Importe MXN'],
             rows: [
-              ['Ingresos efectivamente cobrados', String(isr.ingresosRows.filter((r) => r.activo).length), formatMoney(isr.totalIngresos, ocultarMontos)],
+              ['Ingresos nominales devengados', String(isr.ingresosRows.filter((r) => r.activo).length), formatMoney(isr.totalIngresos, ocultarMontos)],
               ['Deducciones autorizadas', String(isr.deduccionesRows.filter((r) => r.activo).length), formatMoney(isr.totalDeducciones, ocultarMontos)],
               ['Base / Utilidad preliminar', '—', formatMoney(isr.baseEstimada, ocultarMontos)],
             ],
@@ -1278,14 +1278,14 @@ export function runAssistantQuery(
       return makeReply(
         {
           vistaConsultada: `Pre-determinación integral IVA + ISR (${periodo})`,
-          text: `Con base en el flujo de efectivo de **${periodoLabel}** para **${empresa.razon_social}** (Régimen ${empresa.regimen}), le comparto el panorama estimado:\n\n• **IVA en flujo:** **${iva.ivaACargo >= 0 ? 'IVA a cargo' : 'IVA a favor'} estimado de ${formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)}**.\n• **ISR:** ingresos efectivamente cobrados por **${formatMoney(isr.totalIngresos, ocultarMontos)}** y deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** (como persona moral Régimen 601, el pago provisional se determina aplicando el coeficiente de utilidad vigente).\n\n*Estas cifras son de apoyo y su validación definitiva corresponde a Contabilidad.*`,
+          text: `Con base en el flujo de efectivo de **${periodoLabel}** para **${empresa.razon_social}** (Régimen ${empresa.regimen}), le comparto el panorama estimado:\n\n• **IVA en flujo:** **${iva.ivaACargo >= 0 ? 'IVA a cargo' : 'IVA a favor'} estimado de ${formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)}**.\n• **ISR:** ingresos nominales devengados por **${formatMoney(isr.totalIngresos, ocultarMontos)}** y deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** (como persona moral Régimen 601, el pago provisional se determina aplicando el coeficiente de utilidad vigente).\n\n*Estas cifras son de apoyo y su validación definitiva corresponde a Contabilidad.*`,
           table: {
             exportName: `Impuestos_${empresa.rfc}_${periodo}`,
             headers: ['Rubro', 'Importe estimado MXN'],
             rows: [
               ['IVA Trasladado / Acreditable / Retenido', `${formatMoney(iva.ivaTrasladado, ocultarMontos)} / ${formatMoney(iva.ivaAcreditable, ocultarMontos)} / ${formatMoney(iva.ivaRetenido, ocultarMontos)}`],
               [iva.ivaACargo >= 0 ? 'IVA a Cargo estimado' : 'IVA a Favor estimado', formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)],
-              ['ISR — Ingresos cobrados', formatMoney(isr.totalIngresos, ocultarMontos)],
+              ['ISR — Ingresos devengados', formatMoney(isr.totalIngresos, ocultarMontos)],
               ['ISR — Deducciones autorizadas', formatMoney(isr.totalDeducciones, ocultarMontos)],
             ],
           },
@@ -1492,12 +1492,12 @@ export function runAssistantQuery(
 
       return makeReply({
         vistaConsultada: `Informe ejecutivo en vivo (${periodo})`,
-        text: `Con gusto le presento el **informe ejecutivo** de **${empresa.razon_social}** al corte de **${periodoLabel}**${saludoNombre}:\n\n• **Impuestos del periodo:** ingresos cobrados por **${formatMoney(isr.totalIngresos, ocultarMontos)}**, deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** y **${iva.ivaACargo >= 0 ? 'IVA a cargo' : 'IVA a favor'} estimado de ${formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)}**.\n• **Cumplimiento:** Opinión SAT **${opSat?.sentido?.toUpperCase() || 'SIN CARGAR'}**, e.firma vigente hasta **${ef ? formatShortDate(ef.vigencia_hasta) : 'sin cargar'}**, Aspel SAE **${aspel?.conectado ? 'en línea' : 'desconectado'}**.\n• **Pendientes:** **${ppd.length} factura(s) PPD por cobrar**, **${enCanc} CFDI(s) en cancelación** y **${inds.length} indicador(es) con incidencias**.`,
+        text: `Con gusto le presento el **informe ejecutivo** de **${empresa.razon_social}** al corte de **${periodoLabel}**${saludoNombre}:\n\n• **Impuestos del periodo:** ingresos devengados por **${formatMoney(isr.totalIngresos, ocultarMontos)}**, deducciones autorizadas por **${formatMoney(isr.totalDeducciones, ocultarMontos)}** y **${iva.ivaACargo >= 0 ? 'IVA a cargo' : 'IVA a favor'} estimado de ${formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)}**.\n• **Cumplimiento:** Opinión SAT **${opSat?.sentido?.toUpperCase() || 'SIN CARGAR'}**, e.firma vigente hasta **${ef ? formatShortDate(ef.vigencia_hasta) : 'sin cargar'}**, Aspel SAE **${aspel?.conectado ? 'en línea' : 'desconectado'}**.\n• **Pendientes:** **${ppd.length} factura(s) PPD por cobrar**, **${enCanc} CFDI(s) en cancelación** y **${inds.length} indicador(es) con incidencias**.`,
         table: {
           exportName: `Informe_Ejecutivo_${empresa.rfc}_${periodo}`,
           headers: ['Rubro', 'Situación actual'],
           rows: [
-            ['Ingresos cobrados ISR', formatMoney(isr.totalIngresos, ocultarMontos)],
+            ['Ingresos devengados ISR', formatMoney(isr.totalIngresos, ocultarMontos)],
             ['Deducciones autorizadas ISR', formatMoney(isr.totalDeducciones, ocultarMontos)],
             [iva.ivaACargo >= 0 ? 'IVA Estimado a Cargo' : 'IVA Estimado a Favor', formatMoney(Math.abs(iva.ivaACargo), ocultarMontos)],
             ['PPD pendientes de cobro', `${ppd.length} (${formatMoney(ppd.reduce((s, p) => s + p.pendiente, 0), ocultarMontos)})`],
