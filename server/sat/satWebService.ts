@@ -36,12 +36,9 @@ export function buildSatAuthSoapEnvelope(empresaId: string, rfc: string): SatSoa
   const timestampXml = `<u:Timestamp xmlns:u="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" u:Id="_0"><u:Created>${createdIso}</u:Created><u:Expires>${expiresIso}</u:Expires></u:Timestamp>`;
   const digestSha1Base64 = crypto.createHash('sha1').update(timestampXml, 'utf-8').digest('base64');
 
-  // Firma determinística HMAC-SHA256 usando llave en bóveda o simulación local si aún no se subió .key real
-  const signatureSeed = vaultFiel ? `${vaultFiel.keyBase64}:${timestampXml}` : `${rfc}:${timestampXml}`;
-  const signatureValue = crypto
-    .createHash('sha256')
-    .update(signatureSeed)
-    .digest('base64');
+  // PENDIENTE: firmar SignedInfo canonicalizado (exc-c14n) con la llave privada RSA de la e.firma (RSA-SHA1).
+  // Hasta implementarlo, el sobre NO está firmado y el SAT lo rechazaría.
+  const signatureValue = 'PENDIENTE-FIRMA-RSA-SHA1';
   const binaryToken = vaultFiel?.cerBase64 || '';
   const numeroSerie = vaultFiel?.numeroSerie || '';
 
@@ -75,7 +72,7 @@ export function buildSatAuthSoapEnvelope(empresaId: string, rfc: string): SatSoa
     timestampCreated: createdIso,
     timestampExpires: expiresIso,
     digestSha1Base64,
-    signedWithVault: Boolean(vaultFiel),
+    signedWithVault: false,
     rfcSolicitante: rfc,
     numeroSerieFiel: numeroSerie,
     soapXml,
