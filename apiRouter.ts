@@ -1,0 +1,1112 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { FiscalDatabaseState, TipoDocumentoFiscal } from '../src/types/fiscal';
+import { daysUntil } from '../src/utils/format';
+import { safeJsonParse, sanitizeFileName } from '../src/utils/security';
+import {
+  evaluateIndicadores,
+  getCedulaIsrPeriodo,
+  getCedulaIvaPeriodo,
+  getIndicadoresFinancieros,
+  getResumenMensual,
+  getVisorSatAuditoria,
+} from '../src/services/fiscalCalculations';
+import { backendStorage } from './storage/fileDatabase';
+import {
+  clearEfirmaVault,
+  getPublicVaultStatus,
+  inspectAndValidateEfirma,
+} from './crypto/efirmaVault';
+import {
+  buildSatAuthSoapEnvelope,
+  importCfdiBatchOnServer,
+} from './sat/satWebService';
+import { syncAspelPendingOnServer } from './contable/aspelSaeConnector';
+import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXml, storeOriginalXml } from './sat/xmlImport';
+import {
+  authenticateCredentials,
+  changeUserPassword,
+  clearSessionCookie,
+  extractSessionToken,
+  getAuthenticatedSession,
+  revokeSessionFromRequest,
+  setSessionCookie,
+} from './auth/authService';
+import {
+  applyBackendSecurityHeaders,
+  checkRateLimit,
+  inspectPayloadForThreats,
+} from './security/apiFirewall';
+import {
+  filterStateForUser,
+  getAuthorizedEmpresaRoles,
+  mergeScopedStateUpdate,
+  resolveAuthorizedTargetEmpresa,
+} from './security/tenantAccess';
+
+const MAX_BATCH_BODY_BYTES = 18 * 1024 * 1024; // 18 MB únicamente para lotes grandes de XMLs/estado
+const MAX_AUTH_BODY_BYTES = 16 * 1024; // 16 KB máximo en endpoints de autenticación
+const MAX_EFIRMA_BODY_BYTES = 6 * 1024 * 1024; // 6 MB máximo para carga de .cer/.key
+const MAX_PDF_UPLOAD_BODY_BYTES = 16 * 1024 * 1024; // ~12 MB PDF en Base64
+const MAX_DEFAULT_BODY_BYTES = 256 * 1024; // 256 KB para el resto de operaciones JSON
+const SAFE_EMPRESA_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAFE_PERIODO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const VALID_DOC_TIPOS = new Set<TipoDocumentoFiscal>(['constancia', 'opinion_sat', 'opinion_imss']);
+const DOCS_STORAGE_DIR = path.resolve(process.cwd(), 'server', 'data', 'docs');
+
+const CONFIGURED_ALLOWED_ORIGINS = new Set(
+  String(process.env.FISCAL_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+class PayloadTooLargeError extends Error {
+  readonly statusCode = 413;
+  constructor(maxBytes: number) {
+    const label =
+      maxBytes >= 1024 * 1024
+        ? `${Math.round(maxBytes / (1024 * 1024))} MB`
+        : `${Math.round(maxBytes / 1024)} KB`;
+    super(`El tamaño de la solicitud excede el límite permitido (${label}).`);
+  }
+}
+
+function isAuthorizedOrigin(req: IncomingMessage, reqOrigin: string): boolean {
+  if (!reqOrigin) return true;
+  try {
+    const parsedOrigin = new URL(reqOrigin);
+    if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+      return false;
+    }
+    const reqHost = String(req.headers.host || '').trim().toLowerCase();
+    if (reqHost && parsedOrigin.host.toLowerCase() === reqHost) {
+      return true;
+    }
+    return CONFIGURED_ALLOWED_ORIGINS.has(parsedOrigin.origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
+  applyBackendSecurityHeaders(res);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+function readRequestBody(
+  req: IncomingMessage,
+  maxBytes = MAX_DEFAULT_BODY_BYTES,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const contentLen = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+      req.resume();
+      reject(new PayloadTooLargeError(maxBytes));
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let failed = false;
+    req.on('data', (chunk: Buffer) => {
+      if (failed) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        failed = true;
+        req.resume();
+        reject(new PayloadTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!failed) resolve(Buffer.concat(chunks).toString('utf-8'));
+    });
+    req.on('error', (err) => {
+      if (!failed) reject(err);
+    });
+  });
+}
+
+function readRequestedEmpresaId(
+  req: IncomingMessage,
+  explicit?: string | null,
+): { ok: true; empresaId: string } | { ok: false; error: string } {
+  const rawHeader = typeof req.headers['x-fiscal-empresa'] === 'string' ? req.headers['x-fiscal-empresa'] : '';
+  const candidate = String(explicit ?? rawHeader ?? '').trim();
+  if (!candidate) {
+    return { ok: true, empresaId: '' };
+  }
+  if (!SAFE_EMPRESA_ID_RE.test(candidate)) {
+    return { ok: false, error: 'Identificador de empresa con formato inválido.' };
+  }
+  return { ok: true, empresaId: candidate };
+}
+
+export async function handleApiRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<boolean> {
+  const rawUrl = req.url || '';
+  if (!rawUrl.startsWith('/api/')) {
+    return false;
+  }
+
+  const parsedUrl = new URL(rawUrl, 'http://127.0.0.1:3000');
+  const pathname = parsedUrl.pathname;
+  const method = (req.method || 'GET').toUpperCase();
+
+  const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const originAllowed = isAuthorizedOrigin(req, reqOrigin);
+  res.setHeader('Vary', 'Origin');
+  if (reqOrigin && originAllowed) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, x-fiscal-empresa',
+    );
+  }
+
+  if (method === 'OPTIONS') {
+    applyBackendSecurityHeaders(res);
+    res.statusCode = originAllowed ? 204 : 403;
+    res.end();
+    return true;
+  }
+
+  if (reqOrigin && !originAllowed) {
+    sendJson(res, 403, { ok: false, error: 'Origen cruzado no autorizado por política de seguridad.' });
+    return true;
+  }
+
+  const clientIp = String(req.socket?.remoteAddress || '127.0.0.1');
+  const rate = checkRateLimit(clientIp);
+  if (!rate.allowed) {
+    sendJson(res, 429, {
+      ok: false,
+      error: `Límite de peticiones excedido. Reintente en ${rate.retryAfterSec} segundos.`,
+    });
+    return true;
+  }
+
+  try {
+    // 1. GET /api/health — Diagnóstico mínimo público; detalles filtrados solo con sesión válida
+    if (method === 'GET' && pathname === '/api/health') {
+      const healthSession = getAuthenticatedSession(req);
+      if (!healthSession.authenticated || !healthSession.user) {
+        sendJson(res, 200, {
+          ok: true,
+          status: 'online',
+        });
+        return true;
+      }
+
+      const fullState = backendStorage.loadState();
+      const empInput = readRequestedEmpresaId(req);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      if (fullState.empresas.length === 0 && healthSession.user.rol === 'propietario') {
+        const rawStats = backendStorage.getStorageStats();
+        sendJson(res, 200, {
+          ok: true,
+          service: 'Portal Operativo Tecnocontrol',
+          version: '2.2.0',
+          status: 'online',
+          timestamp: new Date().toISOString(),
+          storage: {
+            driver: rawStats.driver,
+            dbPath: 'almacenamiento-servidor',
+            fileSizeBytes: rawStats.fileSizeBytes,
+            lastModified: rawStats.lastModified,
+            totalCfdis: 0,
+            totalEmpresas: 0,
+          },
+          vault: {
+            configuredInVault: false,
+            algoritmo: 'AES-256-GCM',
+            kdf: 'PBKDF2-SHA512-100000',
+          },
+        });
+        return true;
+      }
+
+      const access = resolveAuthorizedTargetEmpresa(
+        fullState,
+        healthSession.user,
+        empInput.empresaId,
+      );
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const filtered = filterStateForUser(fullState, healthSession.user);
+      const rawStats = backendStorage.getStorageStats();
+      const vault =
+        access.rol === 'propietario'
+          ? getPublicVaultStatus(access.empresaId)
+          : {
+            configuredInVault: false,
+            algoritmo: 'AES-256-GCM',
+            kdf: 'PBKDF2-SHA512-100000',
+          };
+
+      sendJson(res, 200, {
+        ok: true,
+        service: 'Portal Operativo Tecnocontrol',
+        version: '2.2.0',
+        status: 'online',
+        timestamp: new Date().toISOString(),
+        storage: {
+          driver: rawStats.driver,
+          dbPath: 'almacenamiento-servidor',
+          fileSizeBytes: rawStats.fileSizeBytes,
+          lastModified: rawStats.lastModified,
+          totalCfdis: filtered.cfdis.length,
+          totalEmpresas: filtered.empresas.length,
+        },
+        vault,
+      });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/auth/me') {
+      const session = getAuthenticatedSession(req);
+      sendJson(res, 200, {
+        ok: true,
+        authenticated: session.authenticated,
+        user: session.user || null,
+        expiresAt: session.expiresAt || null,
+      });
+      return true;
+    }
+
+    // 1.2 POST /api/auth/login — Iniciar sesión con correo y contraseña
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      const raw = await readRequestBody(req, MAX_AUTH_BODY_BYTES);
+      const body = safeJsonParse<{
+        email?: string;
+        password?: string;
+        rememberMe?: boolean;
+      }>(raw);
+
+      const waf = inspectPayloadForThreats([String(body?.email || '')]);
+      if (!waf.safe) {
+        sendJson(res, 403, { ok: false, error: waf.reason });
+        return true;
+      }
+
+      const authRes = authenticateCredentials({
+        email: body?.email || '',
+        password: body?.password || '',
+        rememberMe: Boolean(body?.rememberMe),
+        clientIp,
+      });
+
+      if (!authRes.ok || !authRes.token || !authRes.user) {
+        sendJson(res, authRes.statusCode, {
+          ok: false,
+          error: authRes.error || 'Credenciales inválidas.',
+        });
+        return true;
+      }
+
+      setSessionCookie(res, authRes.token, authRes.maxAgeSeconds || 28800, req);
+
+      // Registrar inicio de sesión únicamente en una empresa perteneciente al usuario autenticado
+      try {
+        const state = backendStorage.loadState();
+        const roleMap = getAuthorizedEmpresaRoles(state, authRes.user.correo);
+        const targetEmpId = Array.from(roleMap.keys())[0];
+        if (targetEmpId) {
+          backendStorage.saveState({
+            ...state,
+            bitacora: [
+              {
+                id: `bit-login-${Date.now()}`,
+                empresa_id: targetEmpId,
+                usuario: authRes.user.nombre,
+                rol: roleMap.get(targetEmpId) || authRes.user.rol,
+                modulo: 'Acceso y Seguridad',
+                accion: 'Inicio de sesión',
+                detalle: `Acceso autorizado para ${authRes.user.correo}.`,
+                fecha: new Date().toISOString(),
+              },
+              ...state.bitacora,
+            ],
+          });
+        }
+      } catch {
+        // no bloquear login si falla escritura de bitácora
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        user: authRes.user,
+        expiresAt: authRes.expiresAt,
+      });
+      return true;
+    }
+
+    // 1.3 POST /api/auth/logout — Cerrar sesión activa
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      const prevSession = getAuthenticatedSession(req);
+      revokeSessionFromRequest(req);
+      clearSessionCookie(res, req);
+
+      if (prevSession.authenticated && prevSession.user) {
+        try {
+          const state = backendStorage.loadState();
+          const roleMap = getAuthorizedEmpresaRoles(state, prevSession.user.correo);
+          const targetEmpId = Array.from(roleMap.keys())[0];
+          if (targetEmpId) {
+            backendStorage.saveState({
+              ...state,
+              bitacora: [
+                {
+                  id: `bit-logout-${Date.now()}`,
+                  empresa_id: targetEmpId,
+                  usuario: prevSession.user.nombre,
+                  rol: roleMap.get(targetEmpId) || prevSession.user.rol,
+                  modulo: 'Acceso y Seguridad',
+                  accion: 'Cierre de sesión',
+                  detalle: `${prevSession.user.nombre} cerró sesión en el portal.`,
+                  fecha: new Date().toISOString(),
+                },
+                ...state.bitacora,
+              ],
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // =========================================================================
+    // BARRERA DE AUTENTICACIÓN: todos los demás endpoints requieren sesión activa
+    // =========================================================================
+    const session = getAuthenticatedSession(req);
+    if (!session.authenticated || !session.user) {
+      sendJson(res, 401, {
+        ok: false,
+        error: 'Sesión no iniciada o expirada. Inicia sesión para continuar.',
+      });
+      return true;
+    }
+
+    const sessionUser = session.user;
+
+    if (method === 'POST' && pathname === '/api/auth/change-password') {
+      const raw = await readRequestBody(req, MAX_AUTH_BODY_BYTES);
+      const body = safeJsonParse<{
+        currentPassword?: string;
+        newPassword?: string;
+      }>(raw);
+
+      const result = changeUserPassword({
+        userId: sessionUser.id,
+        currentPassword: body?.currentPassword || '',
+        newPassword: body?.newPassword || '',
+        currentToken: extractSessionToken(req),
+      });
+
+      if (!result.ok) {
+        sendJson(res, result.statusCode, { ok: false, error: result.error });
+        return true;
+      }
+
+      try {
+        const state = backendStorage.loadState();
+        const roleMap = getAuthorizedEmpresaRoles(state, sessionUser.correo);
+        const targetEmpId = Array.from(roleMap.keys())[0];
+        if (targetEmpId) {
+          backendStorage.saveState({
+            ...state,
+            bitacora: [
+              {
+                id: `bit-pwd-${Date.now()}`,
+                empresa_id: targetEmpId,
+                usuario: sessionUser.nombre,
+                rol: roleMap.get(targetEmpId) || sessionUser.rol,
+                modulo: 'Acceso y Seguridad',
+                accion: 'Cambio de contraseña',
+                detalle: `Contraseña actualizada correctamente para ${sessionUser.correo}.`,
+                fecha: new Date().toISOString(),
+              },
+              ...state.bitacora,
+            ],
+          });
+        }
+      } catch {
+        // ignore
+      }
+
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 2. GET /api/state — Estado fiscal estrictamente filtrado por empresas y rol del usuario
+    if (method === 'GET' && pathname === '/api/state') {
+      const fullState = backendStorage.loadState();
+      const scopedState = filterStateForUser(fullState, sessionUser);
+      const rawStats = backendStorage.getStorageStats();
+      sendJson(res, 200, {
+        ok: true,
+        state: scopedState,
+        storage: {
+          driver: rawStats.driver,
+          dbPath: 'almacenamiento-servidor',
+          fileSizeBytes: rawStats.fileSizeBytes,
+          lastModified: rawStats.lastModified,
+          totalCfdis: scopedState.cfdis.length,
+          totalEmpresas: scopedState.empresas.length,
+        },
+      });
+      return true;
+    }
+
+    // 3. PUT /api/state — Fusión aislada por empresa + RBAC estricto + bitácora append-only
+    if (method === 'PUT' && pathname === '/api/state') {
+      const raw = await readRequestBody(req, MAX_BATCH_BODY_BYTES);
+      const body = safeJsonParse<{ state?: FiscalDatabaseState }>(raw);
+      if (!body?.state || !Array.isArray(body.state.empresas)) {
+        sendJson(res, 400, { ok: false, error: 'Estructura de estado fiscal inválida.' });
+        return true;
+      }
+
+      const currentState = backendStorage.loadState();
+      const merged = mergeScopedStateUpdate(currentState, body.state, sessionUser);
+      if (!merged.ok) {
+        sendJson(res, merged.statusCode, { ok: false, error: merged.error });
+        return true;
+      }
+
+      const saved = backendStorage.saveState(merged.nextState);
+      sendJson(res, 200, { ok: true, state: filterStateForUser(saved, sessionUser) });
+      return true;
+    }
+
+    // 4. POST /api/reset — Limpiar base fiscal (únicamente propietario global)
+    if (method === 'POST' && pathname === '/api/reset') {
+      const currentState = backendStorage.loadState();
+      const roleMap = getAuthorizedEmpresaRoles(currentState, sessionUser.correo);
+      const isGlobalOwner =
+        sessionUser.rol === 'propietario' &&
+        (currentState.empresas.length === 0 ||
+          currentState.empresas.every((e) => roleMap.get(e.id) === 'propietario'));
+
+      if (!isGlobalOwner) {
+        sendJson(res, 403, {
+          ok: false,
+          error:
+            'Acceso denegado: solo el propietario general de todas las empresas puede restaurar la base fiscal.',
+        });
+        return true;
+      }
+
+      clearEfirmaVault();
+      const resetFull = backendStorage.resetState();
+      sendJson(res, 200, { ok: true, state: filterStateForUser(resetFull, sessionUser) });
+      return true;
+    }
+
+    // 4b. POST /api/empresa/clear-cfdis — Vaciar comprobantes de UNA empresa (solo su propietario)
+    if (method === 'POST' && pathname === '/api/empresa/clear-cfdis') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const target = access.empresaId;
+      const removedUuids = new Set(state.cfdis.filter((c) => c.empresa_id === target).map((c) => c.uuid));
+      const nowIso = new Date().toISOString();
+      const nextState = {
+        ...state,
+        cfdis: state.cfdis.filter((c) => c.empresa_id !== target),
+        conceptos: state.conceptos.filter((con) => !removedUuids.has(con.uuid)),
+        relaciones: state.relaciones.filter((r) => r.empresa_id !== target),
+        pagos: state.pagos.filter((pg) => pg.empresa_id !== target),
+        ajustes: state.ajustes.filter((a) => a.empresa_id !== target),
+        descargas: state.descargas.filter((d) => d.empresa_id !== target),
+        bitacora: [
+          {
+            id: `bit-clear-${Date.now()}`,
+            empresa_id: target,
+            usuario: sessionUser.nombre,
+            rol: 'propietario' as const,
+            modulo: 'Sincronización',
+            accion: 'Limpieza de comprobantes',
+            detalle: `Se eliminaron ${removedUuids.size} comprobantes de ${access.empresa.rfc}.`,
+            fecha: nowIso,
+          },
+          ...state.bitacora,
+        ],
+      };
+      const saved = backendStorage.saveState(nextState);
+      deleteEmpresaXmls(target);
+      sendJson(res, 200, { ok: true, removed: removedUuids.size, state: filterStateForUser(saved, sessionUser) });
+      return true;
+    }
+
+    // 5. GET /api/efirma/status — Estado de bóveda AES-256-GCM (aislado por empresa, solo propietario)
+    if (method === 'GET' && pathname === '/api/efirma/status') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const efirmaMeta = state.efirmas.find((e) => e.empresa_id === access.empresaId) || null;
+      const vaultStatus = getPublicVaultStatus(access.empresaId);
+      sendJson(res, 200, {
+        ok: true,
+        efirma: efirmaMeta,
+        vault: vaultStatus,
+      });
+      return true;
+    }
+
+    // 6. POST /api/efirma/upload — Validación criptográfica real X.509 + PKCS#8 (.cer/.key)
+    if (method === 'POST' && pathname === '/api/efirma/upload') {
+      const raw = await readRequestBody(req, MAX_EFIRMA_BODY_BYTES);
+      const body = safeJsonParse<{
+        empresaId?: string;
+        cerFileName: string;
+        cerBase64: string;
+        keyFileName: string;
+        keyBase64: string;
+        password: string;
+      }>(raw);
+
+      if (!body || !body.cerFileName || !body.keyFileName || !body.password) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Se requieren los archivos .cer, .key y la contraseña de la clave privada.',
+        });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, body.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const emp = access.empresa;
+      const validation = inspectAndValidateEfirma({
+        empresaId: emp.id,
+        expectedRfc: emp.rfc,
+        cerFileName: body.cerFileName,
+        cerBase64: body.cerBase64 || '',
+        keyFileName: body.keyFileName,
+        keyBase64: body.keyBase64 || '',
+        password: body.password,
+        usuario: sessionUser.nombre,
+      });
+
+      if (!validation.ok) {
+        sendJson(res, 422, { ok: false, error: validation.error });
+        return true;
+      }
+
+      const nowIso = new Date().toISOString();
+      const remDays = daysUntil(validation.vigenciaHasta!);
+      const estadoEfirma = remDays < 0 ? 'vencida' : remDays <= 30 ? 'por_vencer' : 'activa';
+      const existingEfirma = state.efirmas.find((e) => e.empresa_id === emp.id);
+      const updatedEfirmas = existingEfirma
+        ? state.efirmas.map((e) =>
+          e.empresa_id === emp.id
+            ? {
+              ...e,
+              numero_serie: validation.numeroSerie!,
+              rfc_certificado: validation.rfcCertificado!,
+              vigencia_desde: validation.vigenciaDesde!,
+              vigencia_hasta: validation.vigenciaHasta!,
+              estado: estadoEfirma as 'activa' | 'por_vencer' | 'vencida',
+              actualizada_en: nowIso,
+              actualizada_por: sessionUser.nombre,
+            }
+            : e,
+        )
+        : [
+          ...state.efirmas,
+          {
+            empresa_id: emp.id,
+            numero_serie: validation.numeroSerie!,
+            rfc_certificado: validation.rfcCertificado!,
+            vigencia_desde: validation.vigenciaDesde!,
+            vigencia_hasta: validation.vigenciaHasta!,
+            estado: estadoEfirma as 'activa' | 'por_vencer' | 'vencida',
+            actualizada_en: nowIso,
+            actualizada_por: sessionUser.nombre,
+          },
+        ];
+
+      const nextState: FiscalDatabaseState = {
+        ...state,
+        efirmas: updatedEfirmas,
+        bitacora: [
+          {
+            id: `bit-ef-srv-${Date.now()}`,
+            empresa_id: emp.id,
+            usuario: sessionUser.nombre,
+            rol: 'propietario',
+            modulo: 'e.firma',
+            accion: 'Actualización y validación de e.firma (.cer/.key)',
+            detalle: `Serie ${validation.numeroSerie} verificada criptográficamente (par .cer/.key válido) con vigencia hasta ${validation.vigenciaHasta}.`,
+            fecha: nowIso,
+          },
+          ...state.bitacora,
+        ],
+      };
+
+      const saved = backendStorage.saveState(nextState);
+      sendJson(res, 200, {
+        ok: true,
+        validation,
+        vault: getPublicVaultStatus(emp.id),
+        state: filterStateForUser(saved, sessionUser),
+      });
+      return true;
+    }
+
+    // 7. POST /api/sat/sync — Sincronización SAT aislada por empresa (propietario/contador)
+    if (method === 'POST' && pathname === '/api/sat/sync') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      // Sin conexión real al Web Service del SAT no se registran descargas ni conteos simulados
+      sendJson(res, 501, {
+        ok: false,
+        error: 'La descarga automática del SAT todavía no está conectada (falta implementar la firma RSA de la e.firma y las llamadas al Web Service). Mientras tanto usa Carga manual de XML/ZIP.',
+      });
+      return true;
+    }
+
+    // 8. GET /api/sat/soap-preview — Sobre SOAP aislado por empresa (propietario/contador)
+    if (method === 'GET' && pathname === '/api/sat/soap-preview') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const soapPreview = buildSatAuthSoapEnvelope(access.empresa.id, access.empresa.rfc);
+      sendJson(res, 200, { ok: true, soapPreview });
+      return true;
+    }
+
+    // 9. POST /api/sat/historical — Descarga histórica aislada por empresa (propietario/contador)
+    if (method === 'POST' && pathname === '/api/sat/historical') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string; years?: number[] }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      // Sin conexión real al Web Service del SAT no se registran solicitudes históricas simuladas
+      sendJson(res, 501, {
+        ok: false,
+        error: 'La descarga automática del SAT todavía no está conectada (falta implementar la firma RSA de la e.firma y las llamadas al Web Service). Mientras tanto usa Carga manual de XML/ZIP.',
+      });
+      return true;
+    }
+
+    // 10. POST /api/sat/import-batch — Importación masiva aislada por empresa
+    if (method === 'POST' && pathname === '/api/sat/import-batch') {
+      const raw = await readRequestBody(req, MAX_BATCH_BODY_BYTES);
+      const body = safeJsonParse<{
+        empresaId?: string;
+        sourceLabel?: string;
+        xmls?: Array<{ name?: string; xml?: string }>;
+      }>(raw);
+
+      if (!body?.xmls || !Array.isArray(body.xmls) || body.xmls.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'Envía los archivos XML originales (campo xmls).' });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, body.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      // El servidor vuelve a leer cada XML: no se aceptan importes calculados por el navegador
+      const existing = new Set(
+        state.cfdis.filter((c) => c.empresa_id === access.empresaId).map((c) => c.uuid.toUpperCase()),
+      );
+      const parsed = parseXmlBatchOnServer(access.empresa, existing, body.xmls);
+      for (const it of parsed.items) {
+        storeOriginalXml(access.empresaId, it.cfdi.uuid, it.xml);
+      }
+
+      const result = importCfdiBatchOnServer(
+        state,
+        access.empresaId,
+        parsed.items.map(({ xml: _xml, ...rest }) => rest),
+        sanitizeFileName(body.sourceLabel || 'Carga masiva XML/ZIP').slice(0, 80) || 'Carga masiva XML/ZIP',
+        sessionUser.nombre,
+        access.rol,
+      );
+      const saved = backendStorage.saveState(result.nextState);
+      sendJson(res, 200, {
+        ok: true,
+        importedCount: result.importedCount,
+        emitidosCount: result.emitidosCount,
+        recibidosCount: result.recibidosCount,
+        rechazados: parsed.rechazados.slice(0, 200),
+        state: filterStateForUser(saved, sessionUser),
+      });
+      return true;
+    }
+
+    // 10b. GET /api/cfdi/xml — Descarga del XML ORIGINAL timbrado (con sello SAT)
+    if (method === 'GET' && pathname === '/api/cfdi/xml') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      const uuid = String(parsedUrl.searchParams.get('uuid') || '').trim().toUpperCase();
+      if (!empInput.ok || !uuid) {
+        sendJson(res, 400, { ok: false, error: 'Parámetros inválidos.' });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'pagos',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const xml = readOriginalXml(access.empresaId, uuid);
+      if (!xml) {
+        sendJson(res, 404, {
+          ok: false,
+          error: 'No hay XML original guardado para este CFDI. Vuelve a cargarlo desde Sincronización.',
+        });
+        return true;
+      }
+      applyBackendSecurityHeaders(res);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${uuid}.xml"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.end(xml);
+      return true;
+    }
+
+    // 11. GET /api/calculos/fiscal — Cálculos fiscales aislados por empresa (propietario/contador/consulta)
+    if (method === 'GET' && pathname === '/api/calculos/fiscal') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const periodo = (parsedUrl.searchParams.get('periodo') || new Date().toISOString().slice(0, 7)).trim();
+      if (!SAFE_PERIODO_RE.test(periodo)) {
+        sendJson(res, 400, { ok: false, error: 'Formato de periodo inválido (esperado YYYY-MM).' });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const emp = access.empresa;
+      const year = periodo.slice(0, 4);
+
+      sendJson(res, 200, {
+        ok: true,
+        empresa: emp,
+        periodo,
+        resumenMensual: getResumenMensual(state, emp.id, year),
+        cedulaIva: getCedulaIvaPeriodo(state, emp.id, periodo),
+        cedulaIsr: getCedulaIsrPeriodo(state, emp.id, periodo),
+        visorSat: getVisorSatAuditoria(state, emp, periodo),
+        indicadoresFinancieros: getIndicadoresFinancieros(state, emp.id, periodo, 'flujo'),
+        indicadoresRiesgo: evaluateIndicadores(state, emp, periodo),
+      });
+      return true;
+    }
+
+    // 12. POST /api/aspel/sync — Sincronización contable Aspel SAE aislada por empresa
+    if (method === 'POST' && pathname === '/api/aspel/sync') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const { nextState, linkedCount } = syncAspelPendingOnServer(
+        state,
+        access.empresaId,
+        sessionUser.nombre,
+      );
+      const saved = backendStorage.saveState(nextState);
+      sendJson(res, 200, {
+        ok: true,
+        linkedCount,
+        state: filterStateForUser(saved, sessionUser),
+      });
+      return true;
+    }
+
+    // 13. POST /api/documentos/upload-pdf — Carga segura de PDF oficial validando firma mágica %PDF-
+    if (method === 'POST' && pathname === '/api/documentos/upload-pdf') {
+      const raw = await readRequestBody(req, MAX_PDF_UPLOAD_BODY_BYTES);
+      const body = safeJsonParse<{
+        empresaId?: string;
+        tipo?: TipoDocumentoFiscal;
+        fileName?: string;
+        pdfBase64?: string;
+      }>(raw);
+
+      if (!body?.tipo || !VALID_DOC_TIPOS.has(body.tipo) || !body.pdfBase64) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Se requiere un tipo de documento válido y el contenido del archivo PDF.',
+        });
+        return true;
+      }
+
+      const cleanName = sanitizeFileName(body.fileName || `${body.tipo}.pdf`);
+      if (!cleanName.toLowerCase().endsWith('.pdf')) {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'Únicamente se admiten archivos con extensión .pdf.',
+        });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, body.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const pdfBuffer = Buffer.from(body.pdfBase64, 'base64');
+      if (pdfBuffer.length < 64 || pdfBuffer.length > 12 * 1024 * 1024) {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'El archivo PDF está vacío o excede el tamaño máximo permitido (12 MB).',
+        });
+        return true;
+      }
+
+      // Verificar cabecera mágica real %PDF- (0x25 0x50 0x44 0x46 0x2D) contra HTML/scripts renombrados
+      const magicHeader = pdfBuffer.subarray(0, 5).toString('ascii');
+      if (magicHeader !== '%PDF-') {
+        sendJson(res, 422, {
+          ok: false,
+          error: 'Archivo rechazado por seguridad: el contenido binario no corresponde a un documento PDF válido (%PDF-).',
+        });
+        return true;
+      }
+
+      if (!fs.existsSync(DOCS_STORAGE_DIR)) {
+        fs.mkdirSync(DOCS_STORAGE_DIR, { recursive: true });
+      }
+      const targetFile = path.join(DOCS_STORAGE_DIR, `${access.empresaId}_${body.tipo}.pdf`);
+      const tmpFile = `${targetFile}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpFile, pdfBuffer, { mode: 0o600 });
+      fs.renameSync(tmpFile, targetFile);
+
+      const pdfUrl = `/api/documentos/pdf?empresaId=${encodeURIComponent(access.empresaId)}&tipo=${encodeURIComponent(body.tipo)}&v=${Date.now()}`;
+      sendJson(res, 200, {
+        ok: true,
+        pdfUrl,
+        fileName: cleanName,
+      });
+      return true;
+    }
+
+    // 14. GET /api/documentos/pdf — Entrega same-origin autenticada y aislada de PDFs verificados
+    if (method === 'GET' && pathname === '/api/documentos/pdf') {
+      const tipo = String(parsedUrl.searchParams.get('tipo') || '').trim() as TipoDocumentoFiscal;
+      if (!VALID_DOC_TIPOS.has(tipo)) {
+        sendJson(res, 400, { ok: false, error: 'Tipo de documento inválido.' });
+        return true;
+      }
+
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+
+      const targetFile = path.join(DOCS_STORAGE_DIR, `${access.empresaId}_${tipo}.pdf`);
+      if (!fs.existsSync(targetFile)) {
+        sendJson(res, 404, { ok: false, error: 'Documento PDF no encontrado en el repositorio.' });
+        return true;
+      }
+
+      const buf = fs.readFileSync(targetFile);
+      if (buf.length < 5 || buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        sendJson(res, 422, { ok: false, error: 'Archivo PDF inválido.' });
+        return true;
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; object-src 'self'; frame-ancestors 'self'",
+      );
+      res.setHeader('Content-Disposition', `inline; filename="${access.empresaId}_${tipo}.pdf"`);
+      res.end(buf);
+      return true;
+    }
+
+    sendJson(res, 404, { ok: false, error: 'Recurso no encontrado.' });
+    return true;
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      res.setHeader('Connection', 'close');
+      sendJson(res, 413, {
+        ok: false,
+        error: err.message,
+      });
+      return true;
+    }
+    sendJson(res, 500, {
+      ok: false,
+      error: 'Error interno al procesar la solicitud.',
+    });
+    return true;
+  }
+}
