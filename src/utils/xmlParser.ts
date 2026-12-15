@@ -57,7 +57,7 @@ function findFirstByLocalName(root: Document | Element, localName: string): Elem
   const target = localName.toLowerCase();
   const all = root.getElementsByTagName('*');
   for (let i = 0; i < all.length; i++) {
-    if (all[i].localName.toLowerCase() === target) {
+    if ((all[i].localName || '').toLowerCase() === target) {
       return all[i];
     }
   }
@@ -69,32 +69,43 @@ function findAllByLocalName(root: Document | Element, localName: string): Elemen
   const result: Element[] = [];
   const all = root.getElementsByTagName('*');
   for (let i = 0; i < all.length; i++) {
-    if (all[i].localName.toLowerCase() === target) {
+    if ((all[i].localName || '').toLowerCase() === target) {
       result.push(all[i]);
     }
   }
   return result;
 }
 
+/** Hijos elemento directos (compatible con navegador y con @xmldom/xmldom en el servidor). */
+function elementChildren(parent: Element): Element[] {
+  const out: Element[] = [];
+  const nodes = parent.childNodes;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].nodeType === 1) out.push(nodes[i] as Element);
+  }
+  return out;
+}
+
 function findDirectChildByLocalName(parent: Element, localName: string): Element | null {
   const target = localName.toLowerCase();
-  for (let i = 0; i < parent.children.length; i++) {
-    if (parent.children[i].localName.toLowerCase() === target) {
-      return parent.children[i];
-    }
+  for (const child of elementChildren(parent)) {
+    if ((child.localName || '').toLowerCase() === target) return child;
   }
   return null;
 }
 
 function findDirectChildrenByLocalName(parent: Element, localName: string): Element[] {
   const target = localName.toLowerCase();
-  const list: Element[] = [];
-  for (let i = 0; i < parent.children.length; i++) {
-    if (parent.children[i].localName.toLowerCase() === target) {
-      list.push(parent.children[i]);
-    }
-  }
-  return list;
+  return elementChildren(parent).filter((c) => (c.localName || '').toLowerCase() === target);
+}
+
+/** Parser XML intercambiable: en el navegador usa DOMParser nativo; el servidor inyecta @xmldom/xmldom. */
+let xmlParserFactory: () => { parseFromString(text: string, type: string): Document } = () =>
+  new DOMParser();
+export function setXmlParserFactory(
+  factory: () => { parseFromString(text: string, type: string): Document },
+): void {
+  xmlParserFactory = factory;
 }
 
 export function parseCfdiXml(
@@ -109,10 +120,14 @@ export function parseCfdiXml(
     if (!xmlCheck.ok) {
       return { ok: false, errorCode: 'invalid_xml', error: xmlCheck.error };
     }
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(cleanText, 'application/xml');
-    const parseError = doc.querySelector('parsererror');
-    if (parseError) {
+    let doc: Document;
+    try {
+      doc = xmlParserFactory().parseFromString(cleanText, 'application/xml');
+    } catch {
+      return { ok: false, errorCode: 'invalid_xml', error: 'El archivo no es un XML bien formado.' };
+    }
+    const parseError = doc && doc.getElementsByTagName('parsererror').length > 0;
+    if (!doc || !doc.documentElement || parseError) {
       return { ok: false, errorCode: 'invalid_xml', error: 'El archivo no es un XML bien formado.' };
     }
 
