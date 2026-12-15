@@ -298,7 +298,7 @@ export const IndicadoresPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Nuevo / Crear con IA
+                  Nuevo / Describir con texto
                 </button>
               </>
             )}
@@ -1116,7 +1116,7 @@ export const IndicadoresPage: React.FC = () => {
                     {filtered.filter((r) => !r.indicador.es_predefinido).length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Reglas creadas a la medida desde el constructor de consultas o con IA
+                    Reglas creadas a la medida desde el constructor de consultas o describiéndolas con texto
                   </p>
                 </div>
                 <ChevronDown
@@ -1135,7 +1135,7 @@ export const IndicadoresPage: React.FC = () => {
                         Aún no hay indicadores personalizados
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        Crea el primero desde el constructor de consultas o descríbelo con IA.
+                        Crea el primero desde el constructor de consultas o descríbelo con texto.
                       </p>
                       {!isReadOnly && (
                         <button
@@ -1144,7 +1144,7 @@ export const IndicadoresPage: React.FC = () => {
                           className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          Crear indicador con IA
+                          Crear indicador con texto
                         </button>
                       )}
                     </div>
@@ -1165,7 +1165,7 @@ export const IndicadoresPage: React.FC = () => {
                                     {res.indicador.nombre}
                                   </h3>
                                   {res.indicador.creado_con_ia && (
-                                    <StatusBadge variant="info">IA</StatusBadge>
+                                    <StatusBadge variant="info">Texto</StatusBadge>
                                   )}
                                 </div>
                                 <p className="mt-0.5 text-xs text-slate-500">
@@ -1260,7 +1260,7 @@ export const IndicadoresPage: React.FC = () => {
                       <StatusBadge variant="neutral">Recibidos</StatusBadge>
                     )}
                     {res.indicador.creado_con_ia && (
-                      <StatusBadge variant="info">Creado con IA</StatusBadge>
+                      <StatusBadge variant="info">Creado con texto</StatusBadge>
                     )}
                   </div>
                 </div>
@@ -1432,7 +1432,7 @@ export const IndicadoresPage: React.FC = () => {
               <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-xs">
                 <p className="flex items-center gap-1.5 font-bold text-blue-900">
                   <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-                  Crear indicador con IA
+                  Crear indicador describiéndolo con texto
                 </p>
                 <p className="mt-0.5 text-blue-800">
                   Describe la condición en lenguaje natural y la convertimos en filtros revisables:
