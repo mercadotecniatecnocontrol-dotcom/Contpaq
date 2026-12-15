@@ -110,7 +110,7 @@ function createInitialAdminUser(): StoredAuthUser[] {
   const seedUsers: StoredAuthUser[] = [
     {
       id: 'usr-nayra-mendoza',
-      nombre: 'C.P. Nayra Mendoza',
+      nombre: 'Nayra Gutiérrez Alvarado',
       correo: INITIAL_ADMIN_EMAIL,
       rol: 'propietario',
       area: 'Contabilidad y Fiscal',
