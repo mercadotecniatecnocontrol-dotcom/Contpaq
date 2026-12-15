@@ -74,28 +74,57 @@ ${conceptosXml}
 </cfdi:Comprobante>`;
 }
 
-export function downloadSingleCfdiXml(cfdi: Cfdi, conceptos: CfdiConcepto[]): void {
-  const xml = buildCfdiXmlString(cfdi, conceptos);
-  const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = sanitizeFileName(`${cfdi.uuid}.xml`);
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+/** Obtiene del servidor el XML ORIGINAL timbrado (con sello del SAT). Nunca se reconstruye. */
+async function fetchOriginalXml(cfdi: Cfdi): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `/api/cfdi/xml?empresaId=${encodeURIComponent(cfdi.empresa_id)}&uuid=${encodeURIComponent(cfdi.uuid)}`,
+      { credentials: 'same-origin' },
+    );
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
 }
 
-// Genera un archivo .zip real con cada CFDI en su archivo <UUID>.xml
+export function downloadSingleCfdiXml(cfdi: Cfdi, _conceptos?: CfdiConcepto[]): void {
+  void fetchOriginalXml(cfdi).then((xml) => {
+    if (!xml) {
+      window.alert(
+        'No hay XML original guardado para este CFDI. Vuelve a cargarlo en Sincronización › Carga manual.',
+      );
+      return;
+    }
+    const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = sanitizeFileName(`${cfdi.uuid}.xml`);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+// Genera un .zip con el XML ORIGINAL de cada CFDI (<UUID>.xml); omite los que no tienen original guardado
 export async function downloadMultipleCfdisBundle(
   cfdis: Cfdi[],
-  allConceptos: CfdiConcepto[],
+  _allConceptos: CfdiConcepto[],
   bundleName: string,
 ): Promise<void> {
   const zip = new JSZip();
+  const faltantes: string[] = [];
   for (const c of cfdis) {
-    const cConceptos = allConceptos.filter((item) => item.uuid === c.uuid);
+    const xml = await fetchOriginalXml(c);
+    if (!xml) {
+      faltantes.push(c.uuid);
+      continue;
+    }
     const folder = c.direccion === 'E' ? 'emitidos' : 'recibidos';
-    zip.file(`${folder}/${sanitizeFileName(`${c.uuid}.xml`)}`, buildCfdiXmlString(c, cConceptos));
+    zip.file(`${folder}/${sanitizeFileName(`${c.uuid}.xml`)}`, xml);
+  }
+  if (faltantes.length > 0) {
+    zip.file('SIN_XML_ORIGINAL.txt', `CFDI sin XML original guardado (vuelve a cargarlos):\n${faltantes.join('\n')}\n`);
   }
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
