@@ -363,13 +363,16 @@ export const VinculacionesPage: React.FC = () => {
                           {st !== 'con_poliza' && !isReadOnly && aspelConfig?.conectado && (
                             <button
                               type="button"
-                              onClick={() =>
-                                assignPolizaAspel(
-                                  c.uuid,
-                                  `${c.direccion === 'E' ? 'IG' : 'EG'}-2026-11-${Math.floor(1000 + Math.random() * 8999)}`,
-                                  c.direccion === 'E' ? '4100-001-000' : '5100-001-000',
-                                )
-                              }
+                              onClick={() => {
+                                // Captura manual de la póliza REAL registrada en Aspel SAE (nunca se generan números)
+                                const poliza = window.prompt(
+                                  `Número de póliza en Aspel SAE para ${c.serie}-${c.folio}:`,
+                                )?.trim();
+                                if (!poliza) return;
+                                const cuenta = window.prompt('Cuenta contable afectada:')?.trim();
+                                if (!cuenta) return;
+                                assignPolizaAspel(c.uuid, poliza.slice(0, 40), cuenta.slice(0, 40));
+                              }}
                               className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 cursor-pointer"
                             >
                               Vincular
