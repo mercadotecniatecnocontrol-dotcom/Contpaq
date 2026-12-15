@@ -325,20 +325,47 @@ export function mergeScopedStateUpdate(
     }
   }
 
-  // CFDIs y Conceptos aislados por empresa
-  const mergedCfdis = mergeByEmpresa(currentState.cfdis, incoming.cfdis, effectiveWritableIds);
-  const untouchedUuids = new Set(
-    currentState.cfdis
-      .filter((c) => !effectiveWritableIds.has(c.empresa_id))
-      .map((c) => c.uuid),
-  );
-  const allowedNewUuids = new Set(
-    mergedCfdis.filter((c) => effectiveWritableIds.has(c.empresa_id)).map((c) => c.uuid),
-  );
-  const preservedConceptos = currentState.conceptos.filter((con) => untouchedUuids.has(con.uuid));
-  const incomingConceptos = Array.isArray(incoming.conceptos)
-    ? incoming.conceptos.filter((con) => con && allowedNewUuids.has(con.uuid))
-    : currentState.conceptos.filter((con) => allowedNewUuids.has(con.uuid));
+  // CFDIs, conceptos, relaciones, pagos REP y descargas: el navegador NO puede crear, borrar ni alterar
+  // importes por PUT. Entran solo por POST /api/sat/import-batch y se borran solo con
+  // POST /api/empresa/clear-cfdis (propietario). Vía PUT únicamente propietario/contador pueden
+  // actualizar los campos contables de vinculación con Aspel SAE.
+  const CAMPOS_CONTABLES = ['estatus_contable', 'poliza_aspel', 'fecha_poliza', 'cuenta_contable'] as const;
+  const protectedMerge = <T extends { empresa_id: string }>(
+    currentRows: T[],
+    incomingRows: T[] | undefined,
+    keyOf: (r: T) => string,
+    editable: readonly string[],
+  ): T[] => {
+    if (!Array.isArray(incomingRows)) return currentRows;
+    const incomingByKey = new Map<string, T>();
+    for (const r of incomingRows) {
+      if (r && typeof r.empresa_id === 'string') incomingByKey.set(keyOf(r), r);
+    }
+    const out: T[] = [];
+    for (const cur of currentRows) {
+      const inc = effectiveTaxWritableIds.has(cur.empresa_id) ? incomingByKey.get(keyOf(cur)) : undefined;
+      if (!inc) {
+        out.push(cur);
+        continue;
+      }
+      if (editable.length === 0) {
+        out.push(cur);
+        continue;
+      }
+      const patched = { ...cur } as Record<string, unknown>;
+      for (const f of editable) {
+        const v = (inc as Record<string, unknown>)[f];
+        if (v === undefined || v === null) continue;
+        patched[f] = typeof v === 'string' ? sanitizeTextInput(v, 60) : v;
+      }
+      out.push(patched as T);
+    }
+    return out;
+  };
+
+  const mergedCfdis = protectedMerge(currentState.cfdis, incoming.cfdis, (c) => c.uuid, CAMPOS_CONTABLES);
+  const keptUuids = new Set(mergedCfdis.map((c) => c.uuid));
+  const mergedConceptos = currentState.conceptos.filter((con) => keptUuids.has(con.uuid));
 
   // Bitácora estrictamente append-only con identidad estampada por el servidor (impide suplantación de usuario/rol)
   const existingBitacoraIds = new Set(currentState.bitacora.map((b) => b.id));
@@ -388,11 +415,16 @@ export function mergeScopedStateUpdate(
     usuarios: mergedUsuarios,
     // efirmas es estrictamente de solo lectura en PUT /api/state; solo POST /api/efirma/upload puede mutarla tras validación X.509
     efirmas: currentState.efirmas,
-    descargas: mergeByEmpresa(currentState.descargas, incoming.descargas, effectiveWritableIds),
+    descargas: protectedMerge(currentState.descargas, incoming.descargas, (d) => d.id, []),
     cfdis: mergedCfdis,
-    relaciones: mergeByEmpresa(currentState.relaciones, incoming.relaciones, effectiveWritableIds),
-    pagos: mergeByEmpresa(currentState.pagos, incoming.pagos, effectiveWritableIds),
-    conceptos: [...incomingConceptos, ...preservedConceptos],
+    relaciones: protectedMerge(
+      currentState.relaciones,
+      incoming.relaciones,
+      (r) => `${r.uuid}|${r.uuid_relacionado}|${r.tipo_relacion}`,
+      [],
+    ),
+    pagos: protectedMerge(currentState.pagos, incoming.pagos, (pg) => pg.id, []),
+    conceptos: mergedConceptos,
     ajustes: mergeByEmpresa(currentState.ajustes, incoming.ajustes, effectiveTaxWritableIds),
     totales_sat: mergeByEmpresa(
       currentState.totales_sat,
