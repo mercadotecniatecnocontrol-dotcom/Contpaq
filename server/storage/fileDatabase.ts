@@ -9,35 +9,25 @@ const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
 const DB_FILE_PATH = path.join(DATA_DIR, 'fiscal_db.json');
 const HEDMA_ID = 'emp-hedma';
 
-const LEGACY_DEMO_USER_EMAILS = new Set([
-  'direccion@tecnocontrol.com.mx',
-  'pagos@tecnocontrol.com.mx',
-  'gerencia.admin@tecnocontrol.com.mx',
-  'aux.contable@tecnocontrol.com.mx',
-]);
-
 export function createCleanInitialState(): FiscalDatabaseState {
+  // Arranque LIMPIO para producción: solo la empresa real y su usuario titular.
+  // Nunca se cargan CFDIs, descargas, e.firmas, documentos ni listas 69-B de demostración.
   const nowIso = new Date().toISOString();
-  const full = createInitialSeed();
-
-  const hedmaCfdis = full.cfdis.filter((c) => c.empresa_id === HEDMA_ID);
-  const hedmaUuids = new Set(hedmaCfdis.map((c) => c.uuid));
-
-  const hedmaEmpresa = full.empresas.find((e) => e.id === HEDMA_ID);
+  const demo = createInitialSeed();
 
   return {
-    fecha_corte_sat: full.fecha_corte_sat,
+    fecha_corte_sat: '',
     empresas: [
       {
         id: HEDMA_ID,
-        rfc: hedmaEmpresa?.rfc || 'HTE140318KQ9',
-        razon_social: 'Hedma Tecno Control',
-        regimen: hedmaEmpresa?.regimen || '601',
-        regimen_descripcion: hedmaEmpresa?.regimen_descripcion || 'General de Ley Personas Morales',
+        rfc: 'HTE1107133B3',
+        razon_social: 'HEDMA TECNOCONTROL',
+        regimen: '601',
+        regimen_descripcion: 'General de Ley Personas Morales',
         tipo_persona: 'moral',
         favorita: true,
         ultimo_acceso: nowIso,
-        codigo_postal: hedmaEmpresa?.codigo_postal || '76125',
+        codigo_postal: '',
       },
     ],
     usuarios: [
@@ -45,61 +35,38 @@ export function createCleanInitialState(): FiscalDatabaseState {
         id: 'usr-nayra-hedma',
         usuario_id: 'usr-nayra-mendoza',
         empresa_id: HEDMA_ID,
-        nombre: 'C.P. Nayra Mendoza',
+        nombre: 'Nayra Gutiérrez Alvarado',
         correo: 'contabilidad@tecnocontrol.com.mx',
         rol: 'propietario',
         invitado_por: 'Sistema',
-        invitado_en: '2026-01-10T09:00:00',
-        aceptado_en: '2026-01-10T09:12:00',
+        invitado_en: nowIso,
+        aceptado_en: nowIso,
       },
     ],
-    efirmas: full.efirmas.filter((e) => e.empresa_id === HEDMA_ID),
-    descargas: full.descargas.filter((d) => d.empresa_id === HEDMA_ID),
-    cfdis: hedmaCfdis,
-    relaciones: full.relaciones.filter((r) => r.empresa_id === HEDMA_ID),
-    pagos: full.pagos.filter((p) => p.empresa_id === HEDMA_ID),
-    conceptos: full.conceptos.filter((con) => hedmaUuids.has(con.uuid)),
-    ajustes: full.ajustes.filter((a) => a.empresa_id === HEDMA_ID),
-    totales_sat: full.totales_sat.filter((t) => t.empresa_id === HEDMA_ID),
-    documentos: full.documentos.filter((d) => d.empresa_id === HEDMA_ID),
-    indicadores_custom: full.indicadores_custom.filter(
-      (i) => i.empresa_id === HEDMA_ID || i.empresa_id === 'global',
-    ),
-    grupos_indicadores: full.grupos_indicadores,
-    notificaciones: full.notificaciones.filter((n) => n.empresa_id === HEDMA_ID),
-    bitacora: full.bitacora.filter((b) => b.empresa_id === HEDMA_ID),
-    contable_logs: full.contable_logs
-      .filter((l) => l.empresa_id === HEDMA_ID)
-      .map((l) => ({ ...l, empresa_nombre: 'Hedma Tecno Control' })),
-    aspel_configs: full.aspel_configs.filter((a) => a.empresa_id === HEDMA_ID),
-    consumos: full.consumos.filter((c) => c.empresa_id === HEDMA_ID),
-    lista_efos: full.lista_efos,
+    efirmas: [],
+    descargas: [],
+    cfdis: [],
+    relaciones: [],
+    pagos: [],
+    conceptos: [],
+    ajustes: [],
+    totales_sat: [],
+    documentos: [],
+    // Solo configuración (definiciones de indicadores/grupos), no datos fiscales
+    indicadores_custom: demo.indicadores_custom.filter((i) => i.empresa_id === 'global'),
+    grupos_indicadores: demo.grupos_indicadores,
+    notificaciones: [],
+    bitacora: [],
+    contable_logs: [],
+    aspel_configs: [],
+    consumos: [],
+    lista_efos: [],
   };
 }
 
+/** Ya no se renombran ni se eliminan usuarios automáticamente al cargar la base. */
 function normalizeSingleNayraProfile(state: FiscalDatabaseState): FiscalDatabaseState {
-  if (!Array.isArray(state.usuarios)) return state;
-  const cleanedUsers = state.usuarios
-    .filter((u) => {
-      if (!u || typeof u.correo !== 'string') return false;
-      // Solo filtrar correos demo si fueron creados por la semilla inicial ('Sistema' en 2026-01)
-      if (
-        LEGACY_DEMO_USER_EMAILS.has(u.correo.toLowerCase()) &&
-        u.invitado_por === 'Sistema'
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((u) =>
-      u.correo.toLowerCase() === 'contabilidad@tecnocontrol.com.mx'
-        ? { ...u, nombre: 'C.P. Nayra Mendoza', rol: 'propietario' as const }
-        : u,
-    );
-  return {
-    ...state,
-    usuarios: cleanedUsers,
-  };
+  return state;
 }
 
 export interface BackendStorageAdapter {
