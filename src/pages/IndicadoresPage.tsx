@@ -51,6 +51,8 @@ import {
   getMesesForYear,
   MASKED_AMOUNT,
   shortUuid,
+  currentPeriodo,
+  currentYear,
 } from '../utils/format';
 import { exportToExcel } from '../utils/exportExcel';
 import { Money } from '../components/shared/Money';
@@ -91,8 +93,8 @@ export const IndicadoresPage: React.FC = () => {
     showToast,
   } = useFiscal();
 
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [periodo, setPeriodo] = useState('2026-10');
+  const [selectedYear, setSelectedYear] = useState(currentYear());
+  const [periodo, setPeriodo] = useState(currentPeriodo());
   const [criterioFinanciero, setCriterioFinanciero] = useState<'flujo' | 'facturado'>('flujo');
   const [monedaVista, setMonedaVista] = useState('MXN');
   const [chartUnit, setChartUnit] = useState<'monto' | 'porcentaje'>('monto');
