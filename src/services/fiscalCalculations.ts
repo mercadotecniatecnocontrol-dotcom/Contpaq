@@ -345,6 +345,18 @@ function getAjuste(
 // =========================================================================
 // IVA EN FLUJO (PUE en mes de emisión + PPD en mes del pago REP proporcional)
 // =========================================================================
+/** Total del CFDI convertido a MXN (los importes de pagos REP ya se guardan en MXN). */
+function totalMxnDe(c: Cfdi): number {
+  if (c.total_mxn && c.total_mxn > 0) return c.total_mxn;
+  return c.moneda === 'MXN' ? c.total : Number((c.total * (c.tipo_cambio || 1)).toFixed(2));
+}
+
+/** Proporción pagada de un CFDI PPD por un REP, comparando ambos importes en MXN. */
+function proporcionPagada(c: Cfdi, importePagadoMxn: number): number {
+  const total = totalMxnDe(c);
+  return total > 0 ? Math.min(1, importePagadoMxn / total) : 0;
+}
+
 export function getIvaFlujoPeriodo(
   state: FiscalDatabaseState,
   empresaId: string,
@@ -355,6 +367,7 @@ export function getIvaFlujoPeriodo(
   ivaTrasladado: number;
   ivaAcreditable: number;
   ivaRetenido: number;
+  ivaRetenidoPorEnterar: number;
   ivaACargo: number;
 } {
   const cfdis = getCompanyPortalCfdis(state, empresaId);
@@ -409,7 +422,7 @@ export function getIvaFlujoPeriodo(
       });
 
       for (const p of pagosPeriodo) {
-        const ratio = c.total > 0 ? Math.min(1, p.importe_pagado / c.total) : 0;
+        const ratio = proporcionPagada(c, p.importe_pagado);
         const aj = getAjuste(state.ajustes, empresaId, c.uuid, 'iva', periodo);
         targetList.push({
           rowId: `${c.uuid}-${p.id}`,
@@ -444,14 +457,22 @@ export function getIvaFlujoPeriodo(
   const ivaAcreditable = Number(
     acreditableRows.filter((r) => r.activo).reduce((s, r) => s + r.iva, 0).toFixed(2),
   );
+  // IVA que los CLIENTES le retuvieron a la empresa (emitidos): se resta del IVA trasladado (LIVA art. 1-A)
   const ivaRetenido = Number(
-    [...trasladadoRows, ...acreditableRows]
+    trasladadoRows
       .filter((r) => r.activo)
       .reduce((s, r) => s + r.iva_retenido, 0)
       .toFixed(2),
   );
-  // Fórmula de la guía: IVA a cargo (o a favor) = trasladado − acreditable − retenido
-  const ivaACargo = Number((ivaTrasladado - ivaAcreditable - ivaRetenido).toFixed(2));
+  // IVA que la EMPRESA retuvo a proveedores (recibidos): es un impuesto por enterar, NUNCA se resta
+  const ivaRetenidoPorEnterar = Number(
+    acreditableRows
+      .filter((r) => r.activo)
+      .reduce((s, r) => s + r.iva_retenido, 0)
+      .toFixed(2),
+  );
+  // IVA a cargo (o a favor) = trasladado − IVA retenido por clientes − acreditable
+  const ivaACargo = Number((ivaTrasladado - ivaRetenido - ivaAcreditable).toFixed(2));
 
   return {
     trasladadoRows,
@@ -459,6 +480,7 @@ export function getIvaFlujoPeriodo(
     ivaTrasladado,
     ivaAcreditable,
     ivaRetenido,
+    ivaRetenidoPorEnterar,
     ivaACargo,
   };
 }
@@ -498,10 +520,12 @@ export function getIsrPeriodo(
 
     if (c.direccion === 'E') {
       if (c.estatus_sat !== 'vigente') continue;
-      if (c.metodo_pago === 'PUE' && c.fecha_fiscal.startsWith(periodo)) {
+      // Persona moral (LISR art. 16-17): los ingresos se acumulan cuando se DEVENGAN
+      // (fecha de emisión del CFDI), sin importar si son PUE o PPD ni cuándo se cobren.
+      if (c.fecha_fiscal.startsWith(periodo)) {
         const aj = getAjuste(state.ajustes, empresaId, c.uuid, 'isr', periodo);
         ingresosRows.push({
-          rowId: `${c.uuid}-isr-pue`,
+          rowId: `${c.uuid}-isr-dev`,
           uuid: c.uuid,
           cfdi: c,
           categoria: 'ingreso',
@@ -520,60 +544,31 @@ export function getIsrPeriodo(
           excluido_automatico: false,
           motivo_exclusion: aj && !aj.incluido ? aj.motivo : undefined,
         });
-      } else if (c.metodo_pago === 'PPD') {
-        const pagosPeriodo = pagos.filter((p) => {
-          if (p.uuid_documento !== c.uuid || !p.fecha_pago.startsWith(periodo)) return false;
-          const rep = cfdiByUuid.get(p.uuid_pago);
-          return !rep || rep.estatus_sat === 'vigente';
-        });
-        for (const p of pagosPeriodo) {
-          const ratio = c.total > 0 ? Math.min(1, p.importe_pagado / c.total) : 0;
-          const aj = getAjuste(state.ajustes, empresaId, c.uuid, 'isr', periodo);
-          ingresosRows.push({
-            rowId: `${c.uuid}-isr-${p.id}`,
-            uuid: c.uuid,
-            cfdi: c,
-            categoria: 'ingreso',
-            fecha_fiscal: p.fecha_pago,
-            fecha_emision: c.fecha_emision,
-            fecha_pago: p.fecha_pago,
-            monto: Number((subtotalMxn * ratio * sign).toFixed(2)),
-            base16: Number((rateBrk.base16 * ratio * sign).toFixed(2)),
-            base8: Number((rateBrk.base8 * ratio * sign).toFixed(2)),
-            base0: Number((rateBrk.base0 * ratio * sign).toFixed(2)),
-            baseExento: Number((rateBrk.baseExento * ratio * sign).toFixed(2)),
-            iva_retenido: Number((c.iva_retenido * ratio * sign).toFixed(2)),
-            isr_retenido: Number((c.isr_retenido * ratio * sign).toFixed(2)),
-            proporcion: ratio,
-            uuid_rep: p.uuid_pago,
-            activo: aj ? aj.incluido : true,
-            excluido_automatico: false,
-            motivo_exclusion: aj && !aj.incluido ? aj.motivo : undefined,
-          });
-        }
       }
     } else {
       // Recibidos -> Deducciones (incluimos también los excluidos automáticamente del periodo para transparencia contable)
-      let inPeriod = false;
-      let ratio = 1;
-      let fechaFiscal = c.fecha_fiscal;
-      let uuidRep: string | undefined;
-
+      // Cada tramo deducible del periodo: el CFDI completo si es PUE, o cada parcialidad (REP vigente) si es PPD
+      const tramos: Array<{ ratio: number; fecha: string; uuidRep?: string; key: string }> = [];
       if (c.metodo_pago === 'PUE' && c.fecha_fiscal.startsWith(periodo)) {
-        inPeriod = true;
+        tramos.push({ ratio: 1, fecha: c.fecha_fiscal, key: 'pue' });
       } else if (c.metodo_pago === 'PPD') {
-        const pagoP = pagos.find(
-          (p) => p.uuid_documento === c.uuid && p.fecha_pago.startsWith(periodo),
-        );
-        if (pagoP) {
-          inPeriod = true;
-          ratio = c.total > 0 ? Math.min(1, pagoP.importe_pagado / c.total) : 0;
-          fechaFiscal = pagoP.fecha_pago;
-          uuidRep = pagoP.uuid_pago;
+        for (const pagoP of pagos) {
+          if (pagoP.uuid_documento !== c.uuid || !pagoP.fecha_pago.startsWith(periodo)) continue;
+          const rep = cfdiByUuid.get(pagoP.uuid_pago);
+          if (rep && rep.estatus_sat !== 'vigente') continue;
+          tramos.push({
+            ratio: proporcionPagada(c, pagoP.importe_pagado),
+            fecha: pagoP.fecha_pago,
+            uuidRep: pagoP.uuid_pago,
+            key: pagoP.id,
+          });
         }
       }
 
-      if (!inPeriod) continue;
+      for (const tramo of tramos) {
+      const ratio = tramo.ratio;
+      const fechaFiscal = tramo.fecha;
+      const uuidRep = tramo.uuidRep;
 
       let autoReason: string | undefined;
       if (c.estatus_sat === 'cancelado') {
@@ -586,10 +581,11 @@ export function getIsrPeriodo(
 
       const aj = getAjuste(state.ajustes, empresaId, c.uuid, 'isr', periodo);
       const excluidoAuto = Boolean(autoReason);
-      const activo = aj ? aj.incluido : !excluidoAuto;
+      // Un CFDI cancelado, S01 o de EFOS definitivo nunca se puede re-incluir manualmente
+      const activo = excluidoAuto ? false : aj ? aj.incluido : true;
 
       deduccionesRows.push({
-        rowId: `${c.uuid}-ded`,
+        rowId: `${c.uuid}-ded-${tramo.key}`,
         uuid: c.uuid,
         cfdi: c,
         categoria: 'deduccion',
@@ -607,8 +603,9 @@ export function getIsrPeriodo(
         uuid_rep: uuidRep,
         activo,
         excluido_automatico: excluidoAuto,
-        motivo_exclusion: !activo ? (aj?.motivo || autoReason) : undefined,
+        motivo_exclusion: !activo ? (autoReason || aj?.motivo) : undefined,
       });
+      }
     }
   }
 
@@ -629,13 +626,80 @@ export function getIsrPeriodo(
 }
 
 // =========================================================================
+// PAGO PROVISIONAL DE ISR — PERSONA MORAL (LISR art. 14)
+// Ingresos nominales acumulados × coeficiente de utilidad × 30 %
+// − ISR retenido acumulado − pagos provisionales de meses anteriores.
+// No contempla PTU pagada ni pérdidas fiscales: Contabilidad los aplica al declarar.
+// =========================================================================
+export interface PagoProvisionalIsr {
+  coeficiente: number | null;
+  ingresosPeriodo: number;
+  ingresosAcumulados: number;
+  utilidadFiscalEstimada: number;
+  isrCausadoAcumulado: number;
+  isrRetenidoAcumulado: number;
+  pagosPrevios: number;
+  pagoProvisional: number;
+}
+
+export function getPagoProvisionalIsr(
+  state: FiscalDatabaseState,
+  empresaId: string,
+  periodo: string,
+): PagoProvisionalIsr {
+  const empresa = state.empresas.find((e) => e.id === empresaId);
+  const coef =
+    empresa && typeof empresa.coeficiente_utilidad === 'number' && empresa.coeficiente_utilidad > 0
+      ? empresa.coeficiente_utilidad
+      : null;
+  const meses = getMesesForYear(periodo.slice(0, 4));
+  const idx = meses.findIndex((m) => m.key === periodo);
+  const activos = meses.slice(0, idx >= 0 ? idx + 1 : meses.length);
+
+  let ingresosAcumulados = 0;
+  let isrRetenidoAcumulado = 0;
+  let pagosPrevios = 0;
+  let ingresosPeriodo = 0;
+  let isrCausadoAcumulado = 0;
+  let pagoProvisional = 0;
+
+  for (const m of activos) {
+    const isr = getIsrPeriodo(state, empresaId, m.key);
+    const activosIng = isr.ingresosRows.filter((r) => r.activo);
+    ingresosAcumulados += isr.totalIngresos;
+    isrRetenidoAcumulado += activosIng.reduce((s, r) => s + r.isr_retenido, 0);
+    const causado = coef ? ingresosAcumulados * coef * 0.3 : 0;
+    const pagoMes = Math.max(0, causado - isrRetenidoAcumulado - pagosPrevios);
+    if (m.key === periodo) {
+      ingresosPeriodo = isr.totalIngresos;
+      isrCausadoAcumulado = causado;
+      pagoProvisional = pagoMes;
+    } else {
+      pagosPrevios += pagoMes;
+    }
+  }
+
+  const r2 = (n: number) => Number(n.toFixed(2));
+  return {
+    coeficiente: coef,
+    ingresosPeriodo: r2(ingresosPeriodo),
+    ingresosAcumulados: r2(ingresosAcumulados),
+    utilidadFiscalEstimada: r2(coef ? ingresosAcumulados * coef : 0),
+    isrCausadoAcumulado: r2(isrCausadoAcumulado),
+    isrRetenidoAcumulado: r2(isrRetenidoAcumulado),
+    pagosPrevios: r2(pagosPrevios),
+    pagoProvisional: r2(pagoProvisional),
+  };
+}
+
+// =========================================================================
 // VISTA v_resumen_mensual (Ene - Dic del ejercicio seleccionado)
 // Ingresos con base en lo devengado (PUE + PPD) para Dashboard
 // =========================================================================
 export function getResumenMensual(
   state: FiscalDatabaseState,
   empresaId: string,
-  year = '2026',
+  year = String(new Date().getFullYear()),
 ): ResumenMensualRow[] {
   const cfdis = getCompanyPortalCfdis(state, empresaId);
   const meses = getMesesForYear(year);
@@ -871,7 +935,7 @@ export function evaluateIndicadores(
         }
         for (const [docUuid, sumPagado] of sumByDoc.entries()) {
           const doc = cfdiByUuid.get(docUuid);
-          if (doc && doc.metodo_pago === 'PPD' && sumPagado > doc.total + 0.01) {
+          if (doc && doc.metodo_pago === 'PPD' && sumPagado > totalMxnDe(doc) + 0.01) {
             matched.add(doc.uuid);
           }
         }
@@ -1056,13 +1120,19 @@ export function getPpdPendientesCobro(
     (c) => c.direccion === 'E' && c.tipo === 'I' && c.metodo_pago === 'PPD' && c.estatus_sat === 'vigente',
   );
   const pagos = state.pagos.filter((p) => p.empresa_id === empresaId);
+  const cfdiByUuid = new Map(state.cfdis.filter((c) => c.empresa_id === empresaId).map((c) => [c.uuid, c]));
 
   return cfdis
     .map((c) => {
+      // Importes en MXN; se ignoran REPs cancelados
       const pagado = pagos
-        .filter((p) => p.uuid_documento === c.uuid)
+        .filter((p) => {
+          if (p.uuid_documento !== c.uuid) return false;
+          const rep = cfdiByUuid.get(p.uuid_pago);
+          return !rep || rep.estatus_sat === 'vigente';
+        })
         .reduce((s, p) => s + p.importe_pagado, 0);
-      const pendiente = Math.max(0, Number((c.total - pagado).toFixed(2)));
+      const pendiente = Math.max(0, Number((totalMxnDe(c) - pagado).toFixed(2)));
       return { cfdi: c, pagado, pendiente };
     })
     .filter((item) => item.pendiente > 1);
