@@ -116,6 +116,7 @@ declare module 'node:fs' {
   export function unlinkSync(path: string): void;
   export function statSync(path: string): Stats;
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function readdirSync(path: string): string[];
 
   const fsDefault: {
     existsSync: typeof existsSync;
@@ -126,6 +127,7 @@ declare module 'node:fs' {
     unlinkSync: typeof unlinkSync;
     statSync: typeof statSync;
     rmSync: typeof rmSync;
+    readdirSync: typeof readdirSync;
   };
   export default fsDefault;
 }
