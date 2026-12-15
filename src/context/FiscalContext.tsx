@@ -27,8 +27,10 @@ import {
 } from '../services/fiscalRepository';
 import type {
   AssistantMessage,
+  AssistantPendingAction,
   AssistantSessionMemory,
 } from '../services/assistantEngine';
+import { buildAssistantAlerts } from '../services/assistantAlerts';
 import type { AnalyzedDocument } from '../services/documentAnalyzer';
 import { daysUntil } from '../utils/format';
 import {
@@ -270,6 +272,7 @@ interface FiscalContextValue {
   removeAttachedDoc: (docId: string) => void;
   clearAttachedDocs: () => void;
   clearAssistantMessages: () => void;
+  runAssistantPendingAction: (messageId: string, action: AssistantPendingAction) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
@@ -1218,7 +1221,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           prev,
           'Creación de indicador personalizado',
           'Indicadores',
-          `Indicador "${ind.nombre}" en grupo "${ind.grupo}"${ind.creado_con_ia ? ' (asistido con IA)' : ''}.`,
+          `Indicador "${ind.nombre}" en grupo "${ind.grupo}"${ind.creado_con_ia ? ' (creado con texto)' : ''}.`,
         ),
       }));
       showToast(`Indicador "${ind.nombre}" guardado y evaluado`);
@@ -1389,6 +1392,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             attachedDocs: nextContextDocs,
             newlyAttachedDocs: newlyAnalyzed,
             memory: assistantMemory,
+            userRole: currentUser.rol,
           },
         );
 
@@ -1418,6 +1422,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       assistantMemory,
       attachedDocs,
       currentUser.nombre,
+      currentUser.rol,
       db,
       incrementAiQueries,
       ocultarMontos,
@@ -1461,6 +1466,42 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAssistantMemory({});
     setAttachedDocs([]);
   }, []);
+
+  // Avisos automáticos: se muestran una vez por empresa y sesión al abrir el asistente
+  const alertasMostradasRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!floatingAssistantOpen && activeRoute !== 'asistente') return;
+    if (assistantMessages.length > 0) return;
+    const clave = activeEmpresa.id;
+    if (!clave || alertasMostradasRef.current.has(clave)) return;
+    const alerta = buildAssistantAlerts(db, activeEmpresa, currentUser.rol, ocultarMontos);
+    alertasMostradasRef.current.add(clave);
+    if (alerta) setAssistantMessages([alerta]);
+  }, [activeEmpresa, activeRoute, assistantMessages.length, currentUser.rol, db, floatingAssistantOpen, ocultarMontos]);
+
+  // Acciones propuestas por el asistente: solo se aplican tras confirmación explícita
+  const runAssistantPendingAction = useCallback(
+    (messageId: string, action: AssistantPendingAction) => {
+      if (currentUser.rol !== 'propietario' && currentUser.rol !== 'contador') {
+        showToast('Su perfil no puede aplicar este cambio.');
+        return;
+      }
+      if (!window.confirm(`${action.descripcion}\n\nMotivo: ${action.motivo}\n\n¿Confirmar?`)) return;
+      if (action.tipo === 'excluir_deduccion_isr') {
+        for (const periodo of action.periodos) {
+          setImpuestoAjuste({ uuid: action.uuid, impuesto: 'isr', periodo, incluido: false, motivo: action.motivo });
+        }
+      }
+      setAssistantMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, pendingAction: undefined, text: `${m.text}\n\n✔ **Aplicado** por ${currentUser.nombre}.` }
+            : m,
+        ),
+      );
+    },
+    [currentUser.nombre, currentUser.rol, setImpuestoAjuste, showToast],
+  );
 
   const markNotificationRead = useCallback(
     (id: string) => {
@@ -1608,6 +1649,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         removeAttachedDoc,
         clearAttachedDocs,
         clearAssistantMessages,
+        runAssistantPendingAction,
         markNotificationRead,
         markAllNotificationsRead,
         resetDemoData,
