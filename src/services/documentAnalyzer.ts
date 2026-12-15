@@ -621,16 +621,21 @@ function classifyAndEnrichRichTextDoc(
 
     if (pagarMatch) {
       const montoDecl = parseNumericValue(pagarMatch[1]) || 0;
-      const ivaOct = getIvaFlujoPeriodo(state, empresa.id, '2026-10');
-      const isrOct = getIsrPeriodo(state, empresa.id, '2026-10');
+      // Las declaraciones mensuales corresponden normalmente al mes anterior
+      const hoy = new Date();
+      const prev = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+      const periodoDecl = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+      const periodoLabelDecl = prev.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' });
+      const ivaOct = getIvaFlujoPeriodo(state, empresa.id, periodoDecl);
+      const isrOct = getIsrPeriodo(state, empresa.id, periodoDecl);
       if (norm.includes('valor agregado') || norm.includes('iva')) {
         const diff = montoDecl - ivaOct.ivaACargo;
         findings.push(
-          `Cruce contra IVA en flujo del portal (octubre 2026: ${formatMoney(ivaOct.ivaACargo, false)}): variación de ${formatMoney(diff, false)} respecto al acuse.`,
+          `Cruce contra IVA en flujo del portal (${periodoLabelDecl}: ${formatMoney(ivaOct.ivaACargo, false)}): variación de ${formatMoney(diff, false)} respecto al acuse.`,
         );
       } else if (norm.includes('renta') || norm.includes('isr')) {
         findings.push(
-          `Referencia portal ISR octubre 2026: ingresos cobrados ${formatMoney(isrOct.totalIngresos, false)} y deducciones ${formatMoney(isrOct.totalDeducciones, false)}.`,
+          `Referencia portal ISR ${periodoLabelDecl}: ingresos devengados ${formatMoney(isrOct.totalIngresos, false)} y deducciones ${formatMoney(isrOct.totalDeducciones, false)}.`,
         );
       }
     }
