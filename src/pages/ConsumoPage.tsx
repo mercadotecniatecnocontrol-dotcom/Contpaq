@@ -62,7 +62,7 @@ export const ConsumoPage: React.FC = () => {
           Empresa: emp.razon_social,
           RFC: emp.rfc,
           'CFDI Registrados': empCfdiCount,
-          'Consultas IA (Mes)': c?.consultas_ia_mes || 0,
+          'Consultas al asistente (mes)': c?.consultas_ia_mes || 0,
           'Almacenamiento (MB)': c?.almacenamiento_mb || 0,
         };
       }),
@@ -128,7 +128,7 @@ export const ConsumoPage: React.FC = () => {
           <div className="card-interactive rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-500">
-                Consultas Asistente IA (mes)
+                Consultas al Asistente (mes)
               </span>
               <Sparkles className="h-4 w-4 text-sky-600" />
             </div>
@@ -202,7 +202,7 @@ export const ConsumoPage: React.FC = () => {
                   <tr>
                     <th className="px-4 py-3 font-semibold">Empresa</th>
                     <th className="px-4 py-3 text-right font-semibold">CFDIs</th>
-                    <th className="px-4 py-3 text-right font-semibold">Consultas IA</th>
+                    <th className="px-4 py-3 text-right font-semibold">Consultas asistente</th>
                     <th className="px-4 py-3 text-right font-semibold">Almacenamiento</th>
                   </tr>
                 </thead>
