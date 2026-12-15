@@ -393,7 +393,7 @@ const TOPIC_RULES: TopicRule[] = [
   },
   {
     topic: 'create_indicator',
-    label: 'creación de indicador personalizado con IA',
+    label: 'creación de indicador personalizado',
     phrases: ['crear indicador', 'nuevo indicador', 'haz un indicador', 'regla para detectar'],
     words: [],
   },
