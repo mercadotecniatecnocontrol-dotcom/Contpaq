@@ -529,11 +529,25 @@ El sistema contempla 4 roles (`RolEmpresa`): **`propietario`**, **`contador`**, 
 
 > Esta sección es crítica para que Claude no revierta decisiones del cliente ni ignore bugs ya diagnosticados en auditorías previas.
 
+### 13.0 Correcciones aplicadas el 9-dic-2026 (revisión de código)
+
+1. **Arranque limpio:** `createCleanInitialState` ya no carga los 82 CFDIs ficticios. Empresa real: **HEDMA TECNOCONTROL**, RFC **HTE1107133B3**, titular **Nayra Gutiérrez Alvarado**. `normalizeSingleNayraProfile` ya no renombra ni borra usuarios.
+2. **Sin simulaciones:** `/api/sat/sync` y `/api/sat/historical` responden 501 con el motivo (no registran descargas ni conteos falsos). El sobre SOAP ya no lleva una firma falsa. "Descargar faltantes" del Visor ya no marca CFDIs como descargados. "Vincular" en Vinculaciones pide la póliza y la cuenta reales (ya no genera números al azar).
+3. **XML original:** el servidor vuelve a leer cada XML (`server/sat/xmlImport.ts`, con `@xmldom/xmldom`), guarda el original en `server/data/xml/<empresa>/<UUID>.xml` y lo entrega en `GET /api/cfdi/xml`. Las descargas de XML/ZIP usan ese original; ya no se reconstruye.
+4. **Integridad:** `PUT /api/state` ya no puede crear, borrar ni cambiar importes de CFDIs, conceptos, relaciones, pagos REP ni descargas; solo los campos contables de Aspel. La carga entra por `POST /api/sat/import-batch` (propietario/contador; Pagos ya no puede cargar) y la limpieza por `POST /api/empresa/clear-cfdis` (propietario).
+5. **IVA:** IVA a cargo = trasladado − IVA retenido por clientes − acreditable. El IVA retenido a proveedores se muestra aparte como "por enterar" (`ivaRetenidoPorEnterar`). Proporción PPD comparada en MXN (corrige facturas en USD/EUR); saldos PPD ignoran REPs cancelados.
+6. **ISR persona moral:** ingresos devengados por fecha de emisión (PUE y PPD). Nuevo pago provisional = ingresos nominales acumulados × coeficiente de utilidad × 30 % − pagos previos (`getPagoProvisionalIsr`; coeficiente capturable en la página de ISR, campo `coeficiente_utilidad` de la empresa). Deducciones PPD cuentan todas las parcialidades del mes y no se pueden re-incluir CFDIs cancelados, S01 o 69-B definitivos.
+7. **Fechas:** `daysUntil` usa la fecha de hoy y las páginas abren en el mes actual (antes fijo en 19-nov-2026 / oct-2026).
+8. **Pruebas:** `npm test` ejecuta `tests/fiscalCalculations.test.ts`.
+9. **Publicación:** el workflow de GitHub Pages quedó manual (Pages no ejecuta `/api`).
+
+Pendientes que requieren decisión o credenciales: alojamiento del servidor (Supabase o servidor propio), tablas `CREATE TABLE` en Supabase, firma RSA-SHA1 y llamadas reales al Web Service del SAT, conector Aspel SAE, limpieza del historial de Git (`.vault_master.key`, `fiscal_db.json`).
+
 ### 13.1 Decisiones vigentes del usuario (respetar estrictamente)
-1. **Empresa única:** La única empresa registrada debe ser **`Hedma Tecno Control`** (`emp-hedma`). No volver a agregar las antiguas empresas de prueba (`TSI` / `IAN`).
+1. **Empresa única:** La única empresa registrada debe ser **HEDMA TECNOCONTROL** (`emp-hedma`, RFC HTE1107133B3). No volver a agregar las antiguas empresas de prueba (`TSI` / `IAN`).
 2. **Solo Aspel SAE:** La integración contable es exclusivamente con **Aspel SAE**. Jamás mencionar ni reactivar Aspel COI.
 3. **Aspecto listo para entrega:** No mostrar leyendas de `"beta"`, `"demo"` ni `"simulado"` en la interfaz.
-4. **Datos de muestra temporales:** Actualmente `server/storage/fileDatabase.ts` carga temporalmente los datos ficticios filtrados de **Hedma Tecno Control** (`82 CFDIs`, `HTE140318KQ9`) para que la página se vea atractiva mientras se reciben los datos reales del cliente.
+4. **Sin datos de muestra:** desde el 9-dic-2026 la base arranca vacía con la empresa real (ver 13.0).
 5. **UI específica solicitada:**
    - **Sin botón "Cambiar contraseña"** en el menú de perfil de `TopBar.tsx` (eliminado el 24-nov-2026).
    - **Clic derecho habilitado** en toda la página (`contextmenu` desbloqueado en `runtimeProtection.ts` el 24-nov-2026).

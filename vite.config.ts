@@ -1,9 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { defineConfig, type Plugin } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, normalizePath, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { handleApiRequest } from './server/apiRouter';
 import { getAuthenticatedSession } from './server/auth/authService';
+
+// Rutas del PROYECTO (no de node_modules): '**/dist/**' bloqueaba /@vite/client
+// (node_modules/vite/dist/client) y el modo desarrollo cargaba una página en blanco.
+const PROJECT_ROOT = normalizePath(fileURLToPath(new URL('.', import.meta.url)));
+const projectPath = (rel: string) => `${PROJECT_ROOT.replace(/\/$/, '')}/${rel}`;
 
 const configuredSupabaseOrigin = (() => {
   const raw = String(process.env.VITE_SUPABASE_URL || '').trim();
@@ -262,9 +268,9 @@ export default defineConfig(({ command }) => ({
     fs: {
       strict: true,
       deny: [
-        '**/server/**',
-        '**/supabase/**',
-        '**/dist/**',
+        projectPath('server/**'),
+        projectPath('supabase/**'),
+        projectPath('dist/**'),
         '**/.git/**',
         '**/.github/**',
         '**/.env*',
