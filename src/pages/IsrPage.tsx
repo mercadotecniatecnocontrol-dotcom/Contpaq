@@ -5,6 +5,7 @@ import {
   getCedulaIsrPeriodo,
   getDesglosePorTipoDocumentoIsr,
   getIsrPeriodo,
+  getPagoProvisionalIsr,
   getMatrizAnualIsr,
   getResumenMensual,
   type IsrDetalleRow,
@@ -14,6 +15,8 @@ import {
   getAvailableYears,
   getMesesForYear,
   shortUuid,
+  currentPeriodo,
+  currentYear,
 } from '../utils/format';
 import { exportToExcel } from '../utils/exportExcel';
 import { Money } from '../components/shared/Money';
@@ -64,10 +67,11 @@ export const IsrPage: React.FC = () => {
     clearRoutePreset,
     setImpuestoAjuste,
     openCfdiDetail,
+    setCoeficienteUtilidad,
   } = useFiscal();
 
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [periodo, setPeriodo] = useState('2026-10');
+  const [selectedYear, setSelectedYear] = useState(currentYear());
+  const [periodo, setPeriodo] = useState(currentPeriodo());
   const availableYears = useMemo(
     () =>
       getAvailableYears(
@@ -105,6 +109,16 @@ export const IsrPage: React.FC = () => {
     () => getIsrPeriodo(db, activeEmpresa.id, periodo),
     [db, activeEmpresa.id, periodo],
   );
+
+  const pagoProvisional = useMemo(
+    () => getPagoProvisionalIsr(db, activeEmpresa.id, periodo),
+    [db, activeEmpresa.id, periodo],
+  );
+  const [coefDraft, setCoefDraft] = useState('');
+  useEffect(() => {
+    const c = activeEmpresa.coeficiente_utilidad;
+    setCoefDraft(typeof c === 'number' ? String(c) : '');
+  }, [activeEmpresa.id, activeEmpresa.coeficiente_utilidad]);
 
   const cedulaIsr = useMemo(
     () => getCedulaIsrPeriodo(db, activeEmpresa.id, periodo),
@@ -306,12 +320,12 @@ export const IsrPage: React.FC = () => {
       [...matrizAnualIsr.rows, matrizAnualIsr.totales].map((r) => ({
         Mes: r.mesLargo,
         'Ingresos nominales': r.ingresosNominales,
-        'Ingresos cobrados': r.ingresosCobrados,
+        'Ingresos devengados': r.ingresosCobrados,
         'Deducciones compras': r.deduccionesCompras,
         'Deducción nómina': r.deduccionesNomina,
         'Total deducciones': r.totalDeducciones,
         'Retenciones ISR por enterar': r.retencionesEnterar,
-        'Base utilidad en flujo': r.baseUtilidadFlujo,
+        'Ingresos menos deducciones (informativo)': r.baseUtilidadFlujo,
       })),
       `Matriz_Anual_ISR_${selectedYear}_${activeEmpresa.rfc}`,
       `ISR_Anual_${selectedYear}`,
@@ -327,7 +341,7 @@ export const IsrPage: React.FC = () => {
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-900">Impuestos — ISR</h1>
             <p className="mt-0.5 text-sm text-slate-500">
-              Ingresos efectivamente cobrados (PUE + REP) y deducciones autorizadas del periodo y
+              Ingresos nominales devengados (PUE y PPD por fecha de emisión) y deducciones informativas del periodo y
               acumulado.
             </p>
           </div>
@@ -400,16 +414,49 @@ export const IsrPage: React.FC = () => {
 
           <div className="card-interactive rounded-2xl border border-slate-200 bg-white p-5">
             <span className="text-xs font-semibold text-slate-500">
-              Ingresos cobrados en flujo
+              Pago provisional ISR (persona moral)
             </span>
             <p className="mt-2 text-2xl font-bold text-slate-900">
-              <Money value={isrPeriodo.totalIngresos} animate />
+              {pagoProvisional.coeficiente === null ? (
+                <span className="text-base font-semibold text-amber-700">Falta coeficiente</span>
+              ) : (
+                <Money value={pagoProvisional.pagoProvisional} animate />
+              )}
             </p>
-            <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-500">
-              <span>Acumulado {selectedYear}</span>
-              <span className="font-semibold text-slate-800">
-                <Money value={acumulado.ingresos} animate />
-              </span>
+            <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-xs text-slate-500">
+              <label className="flex items-center justify-between gap-2">
+                <span>Coeficiente de utilidad</span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  min="0"
+                  max="1"
+                  disabled={isReadOnly}
+                  value={coefDraft}
+                  onChange={(e) => setCoefDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = coefDraft.trim() === '' ? null : Number(coefDraft);
+                    setCoeficienteUtilidad(activeEmpresa.id, v);
+                  }}
+                  placeholder="0.0000"
+                  className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-xs text-slate-900"
+                />
+              </label>
+              <div className="flex items-center justify-between">
+                <span>ISR causado acumulado</span>
+                <span className="font-semibold text-slate-800">
+                  <Money value={pagoProvisional.isrCausadoAcumulado} />
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Pagos de meses anteriores</span>
+                <span className="font-semibold text-slate-800">
+                  <Money value={pagoProvisional.pagosPrevios} />
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400">
+                Estimación: ingresos nominales acumulados × coeficiente × 30 %. No incluye PTU ni pérdidas fiscales.
+              </p>
             </div>
           </div>
 
@@ -436,7 +483,7 @@ export const IsrPage: React.FC = () => {
               <Money value={cedulaIsr.retencionesPorEnterar.totalRetenciones} animate />
             </p>
             <div className="mt-2 flex items-center justify-between border-t border-blue-100 pt-2 text-xs text-blue-700">
-              <span>Base utilidad est.</span>
+              <span>Ingresos − deducciones (informativo)</span>
               <span className="font-bold">
                 <Money value={isrPeriodo.baseEstimada} animate />
               </span>
@@ -731,7 +778,7 @@ export const IsrPage: React.FC = () => {
                 <tr>
                   <th className="px-3 py-2.5 font-semibold">Mes</th>
                   <th className="px-3 py-2.5 text-right font-semibold">Ingresos nominales</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">Ingresos cobrados</th>
+                  <th className="px-3 py-2.5 text-right font-semibold">Ingresos devengados</th>
                   <th className="px-3 py-2.5 text-right font-semibold">Gastos / compras</th>
                   <th className="px-3 py-2.5 text-right font-semibold">Sueldos y salarios</th>
                   <th className="px-3 py-2.5 text-right font-semibold">Total deducciones</th>
@@ -809,7 +856,7 @@ export const IsrPage: React.FC = () => {
           <div className="border-b border-slate-200 bg-slate-50/70 px-4 py-3">
             <h2 className="text-sm font-bold text-slate-900">
               {tab === 'ingresos'
-                ? 'Ingresos efectivamente cobrados por tipo de documento'
+                ? 'Ingresos devengados por tipo de documento'
                 : 'Deducciones efectivamente pagadas por tipo de documento'}{' '}
               ({periodo})
             </h2>
@@ -895,7 +942,7 @@ export const IsrPage: React.FC = () => {
                   className={`rounded-lg px-3 py-1.5 cursor-pointer ${tab === 'ingresos' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                     }`}
                 >
-                  Ingresos cobrados ({isrPeriodo.ingresosRows.length})
+                  Ingresos devengados ({isrPeriodo.ingresosRows.length})
                 </button>
                 <button
                   type="button"
