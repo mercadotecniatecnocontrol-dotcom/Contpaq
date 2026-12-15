@@ -35,6 +35,8 @@ import {
   getAvailableYears,
   getMesesForYear,
   MASKED_AMOUNT,
+  currentPeriodo,
+  currentYear,
 } from '../utils/format';
 import { Money } from '../components/shared/Money';
 import { AnimatedNumber } from '../components/shared/AnimatedNumber';
@@ -44,8 +46,8 @@ import { StatusBadge } from '../components/shared/StatusBadge';
 export const DashboardPage: React.FC = () => {
   const { db, activeEmpresa, navigate, ocultarMontos, openCfdiDetail, routePreset, clearRoutePreset } =
     useFiscal();
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [selectedMes, setSelectedMes] = useState('2026-10');
+  const [selectedYear, setSelectedYear] = useState(currentYear());
+  const [selectedMes, setSelectedMes] = useState(currentPeriodo());
   const [desgloseOpen, setDesgloseOpen] = useState(false);
   const [desgloseTab, setDesgloseTab] = useState<'anual' | 'mes'>('anual');
   const [showIngresosBar, setShowIngresosBar] = useState(true);
