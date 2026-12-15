@@ -20,6 +20,8 @@ import {
   getLastDayOfMonth,
   getMesesForYear,
   shortUuid,
+  currentMonthRange,
+  currentYear,
 } from '../utils/format';
 import { exportToExcel } from '../utils/exportExcel';
 import { Money } from '../components/shared/Money';
@@ -37,8 +39,8 @@ export const VisorSatPage: React.FC = () => {
     navigate,
   } = useFiscal();
 
-  const [fechaIni, setFechaIni] = useState('2026-11-01');
-  const [fechaFin, setFechaFin] = useState('2026-11-30');
+  const [fechaIni, setFechaIni] = useState(currentMonthRange().ini);
+  const [fechaFin, setFechaFin] = useState(currentMonthRange().fin);
   const [direccion, setDireccion] = useState<'ALL' | 'E' | 'R'>('ALL');
   const [metodo, setMetodo] = useState<'ALL' | 'PUE' | 'PPD'>('ALL');
   const [regimen, setRegimen] = useState('ALL');
@@ -50,7 +52,7 @@ export const VisorSatPage: React.FC = () => {
     () => getAvailableYears(db.cfdis.filter((c) => c.empresa_id === activeEmpresa.id)),
     [db.cfdis, activeEmpresa.id],
   );
-  const selectedYear = fechaFin.slice(0, 4) || availableYears[0] || '2026';
+  const selectedYear = fechaFin.slice(0, 4) || availableYears[0] || currentYear();
   const mesesAnio = useMemo(() => getMesesForYear(selectedYear), [selectedYear]);
   const selectedMonthValue =
     fechaIni.slice(0, 7) === fechaFin.slice(0, 7)
