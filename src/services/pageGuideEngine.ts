@@ -55,9 +55,9 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     ],
     dudasFrecuentes: [
       {
-        pregunta: '¿Por qué los Ingresos del Dashboard pueden diferir de los Ingresos cobrados en ISR?',
+        pregunta: '¿Por qué los Ingresos del Dashboard pueden diferir de los Ingresos en ISR?',
         respuesta:
-          'Porque la tarjeta de Ingresos del Dashboard muestra lo facturado neto del mes (PUE + PPD emitido), mientras que para efectos de flujo de IVA y pre-cálculo de cobro se distingue entre PUE cobrado en el mes y complementos de pago (REP 2.0) efectivamente liquidados.',
+          'Ambos usan lo devengado (PUE + PPD por fecha de emisión). Pueden diferir solo por CFDIs excluidos manualmente en ISR con su motivo. El IVA, en cambio, sí es en flujo: PPD cuenta hasta que se recibe el complemento de pago (REP 2.0).',
       },
       {
         pregunta: '¿Qué hago si aparece una alerta de CFDIs en proceso de cancelación?',
@@ -158,10 +158,10 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     rutaHash: '#fiscal/isr',
     ubicacionMenu: 'Menú lateral → Impuestos → Impuestos ISR',
     proposito:
-      'Calcula los ingresos cobrados del periodo, depura automáticamente las deducciones autorizadas (descartando gastos no deducibles por Art. 27 LISR, uso S01 o proveedores 69-B) e integra la cédula acumulada de pagos provisionales y retenciones de ISR por enterar.',
+      'Calcula los ingresos nominales devengados del periodo y el pago provisional con el coeficiente de utilidad, depura automáticamente las deducciones autorizadas (descartando gastos no deducibles por Art. 27 LISR, uso S01 o proveedores 69-B) e integra la cédula acumulada de pagos provisionales y retenciones de ISR por enterar.',
     seccionesYElementos: [
-      'Tarjetas KPI de ISR: Ingresos cobrados del mes, Deducciones autorizadas, Gastos no deducibles detectados automáticamente y Base preliminar del periodo.',
-      'Cédula de Trabajo de ISR (3 Acordeones con columnas Meses anteriores | Periodo | Acumulado): 1) Ingresos nominales y cobrados acumulados del ejercicio; 2) Deducciones autorizadas (Compras/gastos facturados más Sueldos y salarios timbrados en Nómina 1.2); 3) Retenciones de ISR por enterar (por sueldos, honorarios, arrendamiento y RESICO).',
+      'Tarjetas KPI de ISR: Ingresos nominales del mes, Pago provisional (coeficiente de utilidad × 30 %), Deducciones autorizadas, Gastos no deducibles detectados automáticamente y Base preliminar del periodo.',
+      'Cédula de Trabajo de ISR (3 Acordeones con columnas Meses anteriores | Periodo | Acumulado): 1) Ingresos nominales acumulados del ejercicio; 2) Deducciones autorizadas (Compras/gastos facturados más Sueldos y salarios timbrados en Nómina 1.2); 3) Retenciones de ISR por enterar (por sueldos, honorarios, arrendamiento y RESICO).',
       'Filtro de Comprobantes No Deducibles: permite ver exactamente qué CFDIs recibidos fueron rechazados automáticamente y el fundamento legal (ej. Pago en efectivo > $2,000 MXN, Uso CFDI S01 o Proveedor en lista 69-B Definitivo).',
       'Interruptor manual de ajuste: permite incluir o excluir cualquier comprobante con justificación documentada.',
     ],
@@ -636,7 +636,7 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     rutaHash: '#fiscal/usuarios',
     ubicacionMenu: 'Menú lateral → Configuración → Usuarios y roles',
     proposito:
-      'Gestiona los permisos de acceso por empresa según el perfil asignado (Propietario, Contador, Consulta y Pagos), muestra el perfil titular activo (C.P. Nayra Mendoza) y resguarda la bitácora de auditoría del portal.',
+      'Gestiona los permisos de acceso por empresa según el perfil asignado (Propietario, Contador, Consulta y Pagos), muestra el perfil titular activo (Nayra Gutiérrez Alvarado) y resguarda la bitácora de auditoría del portal.',
     seccionesYElementos: [
       'Tabla de Colaboradores y Permisos por Empresa: muestra nombre, correo corporativo, rol asignado, estado de aceptación y acciones de administración.',
       'Botón "Invitar usuario" y Exportación a Excel: permite registrar colaboradores adicionales si se requiere y descargar el padrón de accesos.',
@@ -645,7 +645,7 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     ],
     dudasFrecuentes: [
       {
-        pregunta: '¿Qué nivel de permisos tiene el perfil activo de C.P. Nayra Mendoza?',
+        pregunta: '¿Qué nivel de permisos tiene el perfil activo de Nayra Gutiérrez Alvarado?',
         respuesta:
           'Cuenta con el rol de Propietario, lo que le otorga acceso total a las 16 pantallas del portal, incluyendo la Bóveda de e.firma, Sincronización SAT, ajustes de impuestos y administración de empresas.',
       },
@@ -1126,7 +1126,7 @@ function buildLiveRouteSnapshot(
     }
     case 'usuarios': {
       const users = state.usuarios.filter((u) => u.empresa_id === empresa.id);
-      return `En este momento en **Usuarios y roles**: sesión titular única activa de **C.P. Nayra Mendoza** (\`contabilidad@tecnocontrol.com.mx\`) con rol **Propietario** (${users.length} registro activo en **${empresa.razon_social}**).`;
+      return `En este momento en **Usuarios y roles**: sesión titular única activa de **Nayra Gutiérrez Alvarado** (\`contabilidad@tecnocontrol.com.mx\`) con rol **Propietario** (${users.length} registro activo en **${empresa.razon_social}**).`;
     }
     case 'vinculaciones': {
       const cfg = state.aspel_configs.find((a) => a.empresa_id === empresa.id);
@@ -1164,7 +1164,7 @@ export function buildPageExplanationMessage(
   empresa: Empresa,
   ocultarMontos: boolean,
   saludoNombre: string,
-  periodo = '2026-10',
+  periodo = new Date().toISOString().slice(0, 7),
 ): Omit<AssistantMessage, 'id' | 'sender' | 'timestamp'> {
   const guide = Object.prototype.hasOwnProperty.call(PAGE_GUIDE_CATALOG, targetRoute)
     ? PAGE_GUIDE_CATALOG[targetRoute]
