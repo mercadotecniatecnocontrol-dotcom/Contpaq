@@ -14,6 +14,8 @@ import {
   getAvailableYears,
   getMesesForYear,
   shortUuid,
+  currentPeriodo,
+  currentYear,
 } from '../utils/format';
 import { exportToExcel } from '../utils/exportExcel';
 import { safeJsonParse } from '../utils/security';
@@ -78,8 +80,8 @@ export const IvaPage: React.FC = () => {
     openCfdiDetail,
   } = useFiscal();
 
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [periodo, setPeriodo] = useState('2026-10');
+  const [selectedYear, setSelectedYear] = useState(currentYear());
+  const [periodo, setPeriodo] = useState(currentPeriodo());
   const availableYears = useMemo(
     () =>
       getAvailableYears(
@@ -449,7 +451,8 @@ export const IvaPage: React.FC = () => {
               <Money value={ivaData.ivaTrasladado} animate />
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {ivaData.trasladadoRows.filter((r) => r.activo).length} comprobante(s) activos
+              {ivaData.trasladadoRows.filter((r) => r.activo).length} comprobante(s) activos · Retenido
+              por clientes: <Money value={ivaData.ivaRetenido} animate />
             </p>
           </div>
 
@@ -460,7 +463,8 @@ export const IvaPage: React.FC = () => {
             </p>
             <p className="mt-1 text-xs text-slate-500">
               {ivaData.acreditableRows.filter((r) => r.activo).length} comprobante(s) activos ·
-              Retenido: <Money value={ivaData.ivaRetenido} animate />
+              Retenido a proveedores (por enterar, no se resta):{' '}
+              <Money value={ivaData.ivaRetenidoPorEnterar} animate />
             </p>
           </div>
 
@@ -482,7 +486,7 @@ export const IvaPage: React.FC = () => {
               <Money value={Math.abs(ivaData.ivaACargo)} animate />
             </p>
             <p className="mt-1 text-[11px] text-slate-600">
-              Trasladado − Acreditable − Retenido (estimación de apoyo)
+              Trasladado − retenido por clientes − acreditable (estimación de apoyo)
             </p>
           </div>
         </div>
@@ -703,7 +707,7 @@ export const IvaPage: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-2">
-                    <span className="text-slate-600">(-) IVA retenido acreditado</span>
+                    <span className="text-slate-600">(-) IVA que nos retuvieron los clientes</span>
                     <span className="font-semibold text-slate-700">
                       <Money value={cedulaIva.pagoDefinitivo.ivaRetenidoAcreditable} />
                     </span>
@@ -814,7 +818,7 @@ export const IvaPage: React.FC = () => {
                     <th className="px-3.5 py-2.5 font-semibold">Mes</th>
                     <th className="px-3.5 py-2.5 text-right font-semibold">IVA trasladado</th>
                     <th className="px-3.5 py-2.5 text-right font-semibold">IVA acreditable</th>
-                    <th className="px-3.5 py-2.5 text-right font-semibold">Retenciones de IVA</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold">IVA retenido por clientes</th>
                     <th className="px-3.5 py-2.5 text-right font-semibold">IVA a cargo</th>
                     <th className="px-3.5 py-2.5 text-right font-semibold">IVA a favor</th>
                   </tr>
