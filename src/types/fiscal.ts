@@ -37,6 +37,8 @@ export interface Empresa {
   favorita: boolean;
   ultimo_acceso: string; // ISO date string
   codigo_postal: string;
+  /** Coeficiente de utilidad del ejercicio (LISR art. 14), capturado por Contabilidad. */
+  coeficiente_utilidad?: number;
 }
 
 // 2. fiscal.usuarios_empresa
