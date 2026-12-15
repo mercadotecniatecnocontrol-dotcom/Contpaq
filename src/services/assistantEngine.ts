@@ -4,6 +4,7 @@ import type {
   FiscalDatabaseState,
   FiscalRoute,
   ReglaFiltroPersonalizado,
+  RolEmpresa,
 } from '../types/fiscal';
 import type { RouteFilterPreset } from '../context/FiscalContext';
 import {
@@ -65,6 +66,16 @@ export interface AssistantAction {
   cfdiUuid?: string;
 }
 
+/** Acción que modifica datos: la interfaz SIEMPRE pide confirmación antes de aplicarla. */
+export interface AssistantPendingAction {
+  tipo: 'excluir_deduccion_isr';
+  label: string;
+  descripcion: string;
+  uuid: string;
+  periodos: string[];
+  motivo: string;
+}
+
 export interface AssistantMessage {
   id: string;
   sender: 'user' | 'assistant';
@@ -76,6 +87,11 @@ export interface AssistantMessage {
   table?: AssistantTableData;
   chart?: AssistantChartData;
   actions?: AssistantAction[];
+  /** Cómo se calcularon las cifras de la respuesta */
+  fuente?: string;
+  pendingAction?: AssistantPendingAction;
+  /** Avisos automáticos generados al abrir el asistente */
+  esAlerta?: boolean;
   followUps?: string[];
   vistaConsultada?: string;
   offTopic?: boolean;
@@ -110,15 +126,15 @@ export function getContextualSuggestions(route: FiscalRoute): string[] {
     case 'iva':
       return [
         explainChip,
-        'Explícame el IVA de octubre y por qué quedó a cargo',
+        'Explícame el IVA del mes pasado y por qué quedó a cargo',
         '¿Cómo se calcula el IVA en flujo (PUE vs PPD)?',
-        'Compara octubre contra septiembre',
+        'Compara el mes pasado contra el anterior',
       ];
     case 'isr':
       return [
         explainChip,
-        '¿Qué gastos de octubre no son deducibles y por qué?',
-        'Resumen de ISR de octubre',
+        '¿Qué gastos del mes pasado no son deducibles y por qué?',
+        'Resumen de ISR del mes pasado',
         '¿Cuánto debo contemplar de impuestos este mes?',
       ];
     case 'visor':
@@ -133,7 +149,7 @@ export function getContextualSuggestions(route: FiscalRoute): string[] {
         explainChip,
         '¿Qué asuntos fiscales requieren atención urgente?',
         '¿Qué pasa si un proveedor está en lista 69-B?',
-        'Crear indicador con IA: Facturas en USD mayores a 50000',
+        'Crear indicador: Facturas en USD mayores a 50000',
       ];
     case 'emitidos':
       return [
@@ -408,7 +424,7 @@ const PORTAL_DIRECTORY: PortalDirectoryEntry[] = [
     route: 'indicadores',
     menuUbicacion: 'Menú lateral → Control y cumplimiento → Indicadores',
     roles: 'Propietario, Contador y Consulta',
-    queEncuentra: 'Las 13 reglas fiscales SAT (69-B, sustituciones 04, pagos fuera de periodo, efectivo > $2,000, S01, etc.), grupos, constructor de filtros e indicadores con IA.',
+    queEncuentra: 'Las 13 reglas fiscales SAT (69-B, sustituciones 04, pagos fuera de periodo, efectivo > $2,000, S01, etc.), grupos, constructor de filtros e indicadores escritos en lenguaje natural.',
   },
   {
     id: 14,
@@ -438,7 +454,7 @@ const PORTAL_DIRECTORY: PortalDirectoryEntry[] = [
     route: 'consumo',
     menuUbicacion: 'Menú lateral → Control y cumplimiento → Usos y consumos',
     roles: 'Propietario, Contador y Consulta',
-    queEncuentra: 'Volumen de CFDIs históricos, avance del ejercicio frente al límite, consultas mensuales al asistente IA y uso de almacenamiento.',
+    queEncuentra: 'Volumen de CFDIs históricos, avance del ejercicio frente al límite, consultas mensuales al Asistente Tecno y uso de almacenamiento.',
   },
   {
     id: 17,
@@ -477,6 +493,77 @@ function routeLocationSentence(topic: SemanticTopic): string {
   return `\n\n**Ubicación en el portal:** puede consultarlo directamente en **${dir.nombre}** (\`${dir.rutaHash}\` · ${dir.menuUbicacion}).`;
 }
 
+// =========================================================================
+// ORIGEN DE LAS CIFRAS: a qué pantalla lleva cada tema y cómo se calcula
+// =========================================================================
+const RUTA_POR_TEMA: Partial<Record<SemanticTopic, { route: FiscalRoute; label: string; preset?: RouteFilterPreset }>> = {
+  iva: { route: 'iva', label: 'Ver detalle en Impuestos IVA' },
+  impuestos_conjuntos: { route: 'iva', label: 'Ver detalle en Impuestos IVA' },
+  isr: { route: 'isr', label: 'Ver detalle en Impuestos ISR' },
+  non_deductible: { route: 'isr', label: 'Ver deducciones en Impuestos ISR' },
+  ppd_pendientes: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  ppd_rep_workflow: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  cancelaciones: {
+    route: 'emitidos',
+    label: 'Ver CFDI en cancelación',
+    preset: { estatus: 'en_cancelacion', tituloFiltro: 'CFDI en proceso de cancelación' },
+  },
+  efos_69b: { route: 'indicadores', label: 'Ver indicadores 69-B' },
+  efectivo_bancarizado: { route: 'indicadores', label: 'Ver indicadores' },
+  top_clientes: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  factura_mayor: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  usd_moneda: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  emitidos: { route: 'emitidos', label: 'Ver facturas emitidas' },
+  top_proveedores: { route: 'recibidos', label: 'Ver facturas recibidas' },
+  recibidos: { route: 'recibidos', label: 'Ver facturas recibidas' },
+  nomina: { route: 'recibidos', label: 'Ver CFDI de nómina' },
+  ingresos_gastos: { route: 'dashboard', label: 'Ver Dashboard' },
+  resumen_ejecutivo: { route: 'dashboard', label: 'Ver Dashboard' },
+  compare_months: { route: 'dashboard', label: 'Ver Dashboard' },
+  dashboard: { route: 'dashboard', label: 'Ver Dashboard' },
+};
+
+const FUENTE_POR_TEMA: Partial<Record<SemanticTopic, string>> = {
+  iva: 'IVA en flujo = IVA trasladado (PUE al emitirse; PPD al cobrarse con su complemento de pago) − IVA retenido por clientes − IVA acreditable. El IVA que la empresa retuvo a proveedores se muestra aparte, como impuesto por enterar.',
+  impuestos_conjuntos: 'IVA en flujo = trasladado − retenido por clientes − acreditable. ISR: ingresos nominales devengados (por fecha de emisión) y pago provisional = ingresos acumulados × coeficiente de utilidad × 30 % − retenciones − pagos previos.',
+  isr: 'ISR persona moral: ingresos nominales devengados (por fecha de emisión, PUE y PPD). Deducciones: PUE al emitirse y PPD con cada complemento de pago. Pago provisional = ingresos acumulados × coeficiente de utilidad × 30 % − retenciones − pagos de meses anteriores.',
+  non_deductible: 'Se excluyen automáticamente CFDI cancelados, con uso S01 o de proveedores en la lista 69-B definitiva; el resto lo excluye Contabilidad con su motivo.',
+  ppd_pendientes: 'Saldo PPD = total del CFDI en MXN − suma de sus complementos de pago (REP) vigentes.',
+  ppd_rep_workflow: 'Saldo PPD = total del CFDI en MXN − suma de sus complementos de pago (REP) vigentes.',
+  ingresos_gastos: 'Suma de CFDI vigentes del periodo, convertidos a MXN con el tipo de cambio de cada XML.',
+  resumen_ejecutivo: 'Suma de CFDI vigentes del periodo en MXN; IVA en flujo e ISR devengado según las reglas de Impuestos.',
+  dashboard: 'Suma de CFDI vigentes del periodo, convertidos a MXN con el tipo de cambio de cada XML.',
+  compare_months: 'Suma de CFDI vigentes de cada mes, convertidos a MXN con el tipo de cambio de cada XML.',
+  top_clientes: 'Suma de facturas de ingreso vigentes por RFC receptor, en MXN.',
+  top_proveedores: 'Suma de facturas recibidas vigentes por RFC emisor, en MXN.',
+};
+
+// =========================================================================
+// PERMISOS POR ROL
+// =========================================================================
+const TEMAS_BLOQUEADOS: Record<RolEmpresa, SemanticTopic[]> = {
+  propietario: [],
+  contador: [],
+  pagos: ['efirma', 'iva', 'isr', 'impuestos_conjuntos', 'resumen_ejecutivo', 'usuarios_roles', 'nomina', 'documentos_fiscales', 'non_deductible'],
+  consulta: ['efirma', 'usuarios_roles'],
+};
+const RE_EFIRMA = /\b(e\.?\s?firma|fiel|firma electronica|certificado|llave privada|archivo key|\.key|\.cer|contrasena de la firma)\b/;
+
+function etiquetaRol(rol: RolEmpresa): string {
+  return { propietario: 'Propietario', contador: 'Contador', pagos: 'Pagos', consulta: 'Consulta' }[rol];
+}
+
+function mesAnteriorIso(): string {
+  const d = new Date();
+  const p = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+  return `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, '0')}`;
+}
+
+const NOMBRES_MES: Record<string, string> = {
+  '01': 'enero', '02': 'febrero', '03': 'marzo', '04': 'abril', '05': 'mayo', '06': 'junio',
+  '07': 'julio', '08': 'agosto', '09': 'septiembre', '10': 'octubre', '11': 'noviembre', '12': 'diciembre',
+};
+
 export function runAssistantQuery(
   prompt: string,
   state: FiscalDatabaseState,
@@ -491,6 +578,7 @@ export function runAssistantQuery(
     attachedDocs?: AnalyzedDocument[];
     newlyAttachedDocs?: AnalyzedDocument[];
     memory?: AssistantSessionMemory;
+    userRole?: RolEmpresa;
   },
 ): { message: AssistantMessage; nextMemory: AssistantSessionMemory } {
   const now = new Date().toISOString();
@@ -535,8 +623,11 @@ export function runAssistantQuery(
   // Resolver periodo y año usando meses detectados por NLU + memoria conversacional
   const years = getAvailableYears(companyCfdis);
   const year = intent.year || memory.lastYear || years[0] || String(new Date().getFullYear());
-  let periodo = memory.lastPeriodo || `${year}-10`;
-  let periodoLabel = `octubre de ${year}`;
+  // Por defecto: el mes anterior (el que normalmente se declara)
+  const mesAnterior = mesAnteriorIso();
+  const mesActual = new Date().toISOString().slice(0, 7);
+  let periodo = memory.lastPeriodo || (intent.year ? `${year}-${mesAnterior.slice(5, 7)}` : mesAnterior);
+  let periodoLabel = `${NOMBRES_MES[periodo.slice(5, 7)]} de ${periodo.slice(0, 4)}`;
   let explicitMonth = false;
 
   if (intent.months.length > 0) {
@@ -544,28 +635,43 @@ export function runAssistantQuery(
     periodoLabel = `${intent.months[0].label} de ${year}`;
     explicitMonth = true;
   } else if (qNorm.includes('mes pasado') || qNorm.includes('mes anterior')) {
-    periodo = `${year}-10`;
-    periodoLabel = `octubre de ${year}`;
+    periodo = mesAnterior;
+    periodoLabel = `${NOMBRES_MES[periodo.slice(5, 7)]} de ${periodo.slice(0, 4)}`;
     explicitMonth = true;
   } else if (qNorm.includes('este mes') || qNorm.includes('mes actual') || qNorm.includes('hoy')) {
-    periodo = `${year}-11`;
-    periodoLabel = `noviembre de ${year}`;
+    periodo = mesActual;
+    periodoLabel = `${NOMBRES_MES[periodo.slice(5, 7)]} de ${periodo.slice(0, 4)}`;
     explicitMonth = true;
-  } else if (memory.lastPeriodo) {
-    const mm = memory.lastPeriodo.slice(5, 7);
-    const names: Record<string, string> = {
-      '01': 'enero', '02': 'febrero', '03': 'marzo', '04': 'abril', '05': 'mayo', '06': 'junio',
-      '07': 'julio', '08': 'agosto', '09': 'septiembre', '10': 'octubre', '11': 'noviembre', '12': 'diciembre',
-    };
-    periodoLabel = `${names[mm] || 'octubre'} de ${memory.lastPeriodo.slice(0, 4)}`;
   }
 
   const wantsLocation = intent.goals.has('locate');
 
-  const makeReply = (
+  const conOrigen = (
     partial: Omit<AssistantMessage, 'id' | 'sender' | 'timestamp'>,
+  ): Omit<AssistantMessage, 'id' | 'sender' | 'timestamp'> => {
+    if (partial.offTopic || partial.securityBlocked) return partial;
+    const tieneCifras = /\$\s?[\d•]/.test(partial.text) || (partial.table?.rows.some((r) => r.some((c) => /\$\s?[\d•]/.test(c))) ?? false);
+    if (!tieneCifras) return partial;
+    const tema = intent.primaryTopic;
+    const ruta = RUTA_POR_TEMA[tema];
+    const out = { ...partial };
+    if (!out.fuente && FUENTE_POR_TEMA[tema]) out.fuente = FUENTE_POR_TEMA[tema];
+    const yaTieneRuta = (out.actions || []).some((a) => a.route || a.cfdiUuid);
+    if (ruta && !yaTieneRuta) {
+      out.actions = [
+        ...(out.actions || []),
+        { label: ruta.label, route: ruta.route, preset: { ...(ruta.preset || {}), periodo } },
+      ];
+    }
+    return out;
+  };
+
+  const makeReply = (
+    partialRaw: Omit<AssistantMessage, 'id' | 'sender' | 'timestamp'>,
     memPatch?: Partial<AssistantSessionMemory>,
-  ) => ({
+  ) => {
+    const partial = conOrigen(partialRaw);
+    return {
     message: {
       id,
       sender: 'assistant' as const,
@@ -578,7 +684,108 @@ export function runAssistantQuery(
       ...(explicitMonth ? { lastPeriodo: periodo, lastYear: year } : {}),
       ...memPatch,
     },
-  });
+  };
+  };
+
+  // =========================================================================
+  // PERMISOS: cada rol solo consulta lo que le corresponde
+  // =========================================================================
+  const rol: RolEmpresa = options?.userRole || 'consulta';
+  const bloqueados = TEMAS_BLOQUEADOS[rol];
+  const temaBloqueado =
+    bloqueados.find((t) => t === intent.primaryTopic || t === intent.secondaryTopic) ||
+    (bloqueados.includes('efirma') && RE_EFIRMA.test(qNorm) ? 'efirma' : undefined);
+  if (temaBloqueado) {
+    return makeReply({
+      offTopic: true,
+      vistaConsultada: 'Permisos por rol',
+      text: `Su perfil (**${etiquetaRol(rol)}**) no tiene acceso a esta información${saludoNombre}.\n\nSi la necesita, solicítela a Contabilidad o a un administrador del Módulo Fiscal.`,
+    });
+  }
+
+  // =========================================================================
+  // ACCIONES DIRECTAS (siempre con confirmación en pantalla)
+  // =========================================================================
+  // a) Exportar PPD pendientes a Excel
+  if (/\b(export|descarg|excel|bajar)/.test(qNorm) && /\bppd\b|pendientes? de cobro|por cobrar/.test(qNorm)) {
+    const ppd = getPpdPendientesCobro(state, empresa.id).filter((p) => p.pendiente > 0.01);
+    if (ppd.length === 0) {
+      return makeReply({ text: `No hay facturas PPD con saldo pendiente de cobro${saludoNombre}.` });
+    }
+    return makeReply({
+      text: `Preparé la lista de **${ppd.length} factura(s) PPD** con saldo pendiente${saludoNombre}. Pulse **Descargar Excel** debajo de la tabla para guardarla.`,
+      fuente: FUENTE_POR_TEMA.ppd_pendientes,
+      table: {
+        headers: ['Folio', 'Cliente', 'Fecha', 'Total MXN', 'Cobrado', 'Pendiente', 'UUID'],
+        rows: ppd.map((p) => [
+          `${p.cfdi.serie || ''}${p.cfdi.serie ? '-' : ''}${p.cfdi.folio || ''}`,
+          p.cfdi.nombre_receptor,
+          formatShortDate(p.cfdi.fecha_fiscal),
+          formatMoney(p.cfdi.total_mxn || p.cfdi.total, ocultarMontos),
+          formatMoney(p.pagado, ocultarMontos),
+          formatMoney(p.pendiente, ocultarMontos),
+          p.cfdi.uuid,
+        ]),
+        exportName: `PPD_pendientes_${empresa.rfc}`,
+      },
+      actions: [{ label: 'Ver facturas emitidas', route: 'emitidos' }],
+    });
+  }
+
+  // b) Marcar un CFDI recibido como no deducible (ISR)
+  if (/\b(marca|marcar|excluye|excluir|quita|quitar)\b/.test(qNorm) && /no deducible|deduccion/.test(qNorm)) {
+    if (rol !== 'propietario' && rol !== 'contador') {
+      return makeReply({
+        offTopic: true,
+        vistaConsultada: 'Permisos por rol',
+        text: `Solo Contabilidad (perfil Propietario o Contador) puede excluir deducciones${saludoNombre}.`,
+      });
+    }
+    const uuidMatch = prompt.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{8}\b/i);
+    const folioMatch = prompt.match(/folio\s*([A-Za-z]*-?\d+)/i);
+    const recibidos = companyCfdis.filter((c) => c.direccion === 'R');
+    const candidatos = recibidos.filter((c) => {
+      if (uuidMatch) return c.uuid.toUpperCase().startsWith(uuidMatch[0].toUpperCase());
+      if (folioMatch) {
+        const f = folioMatch[1].toUpperCase().replace(/-/g, '');
+        return `${[c.serie, c.folio].filter(Boolean).join('-')}`.toUpperCase().replace(/-/g, '') === f || (c.folio || '').toUpperCase() === f;
+      }
+      return false;
+    });
+    if (candidatos.length !== 1) {
+      return makeReply({
+        text:
+          candidatos.length === 0
+            ? `Indique el **UUID** (o sus primeros 8 caracteres) o el **folio** de la factura recibida que desea excluir${saludoNombre}. Ejemplo: "marca como no deducible el folio A-1234 porque no es estrictamente indispensable".`
+            : `Encontré **${candidatos.length} facturas** con ese dato${saludoNombre}; indique el UUID completo para identificar cuál.`,
+      });
+    }
+    const c = candidatos[0];
+    const periodos =
+      c.metodo_pago === 'PPD'
+        ? [...new Set(state.pagos.filter((pg) => pg.uuid_documento === c.uuid).map((pg) => pg.fecha_pago.slice(0, 7)))]
+        : [c.fecha_fiscal.slice(0, 7)];
+    if (periodos.length === 0) {
+      return makeReply({
+        text: `La factura **${[c.serie, c.folio].filter(Boolean).join('-')}** es PPD y aún no tiene complementos de pago, así que todavía no se deduce en ningún mes${saludoNombre}.`,
+        actions: [{ label: 'Ver factura', cfdiUuid: c.uuid }],
+      });
+    }
+    const motivoMatch = prompt.match(/(?:porque|motivo:?|ya que)\s+(.+)$/i);
+    const motivo = motivoMatch ? motivoMatch[1].trim().slice(0, 200) : 'Excluido por Contabilidad desde el Asistente Tecno';
+    return makeReply({
+      text: `Voy a excluir de las deducciones de ISR la factura **${[c.serie, c.folio].filter(Boolean).join('-')}** de **${c.nombre_emisor}** por **${formatMoney(c.total_mxn || c.total, ocultarMontos)}** en ${periodos.length === 1 ? 'el periodo' : 'los periodos'} **${periodos.join(', ')}**${saludoNombre}.\n\n• **Motivo:** ${motivo}\n\nNo se aplicará nada hasta que pulse **Confirmar**.`,
+      actions: [{ label: 'Ver factura', cfdiUuid: c.uuid }],
+      pendingAction: {
+        tipo: 'excluir_deduccion_isr',
+        label: 'Confirmar exclusión',
+        descripcion: `Excluir de ISR la factura ${[c.serie, c.folio].filter(Boolean).join('-')} (${c.nombre_emisor})`,
+        uuid: c.uuid,
+        periodos,
+        motivo,
+      },
+    });
+  }
 
   // =========================================================================
   // 0. ANÁLISIS MULTI-FORMATO DE DOCUMENTOS ADJUNTOS Y MEMORIA DOCUMENTAL
@@ -718,7 +925,7 @@ export function runAssistantQuery(
       followUps: [
         'Guía paso a paso para usar el portal',
         '¿Qué asuntos fiscales requieren atención urgente?',
-        'Explícame el IVA de octubre',
+        'Explícame el IVA del mes pasado',
       ],
     });
   }
@@ -927,7 +1134,12 @@ export function runAssistantQuery(
     }
 
     case 'compare_months': {
-      const [m1, m2] = intent.months.length >= 2 ? intent.months : [{ mm: '10', label: 'octubre' }, { mm: '09', label: 'septiembre' }];
+      const mmA = periodo.slice(5, 7);
+      const mmB = String(((Number(mmA) + 10) % 12) + 1).padStart(2, '0');
+      const [m1, m2] =
+        intent.months.length >= 2
+          ? intent.months
+          : [{ mm: mmA, label: NOMBRES_MES[mmA] }, { mm: mmB, label: NOMBRES_MES[mmB] }];
       const p1 = `${year}-${m1.mm}`;
       const p2 = `${year}-${m2.mm}`;
       const l1 = `${m1.label} de ${year}`;
@@ -1090,9 +1302,10 @@ export function runAssistantQuery(
     }
 
     case 'visor_sat': {
+      const finMes = new Date(Number(periodo.slice(0, 4)), Number(periodo.slice(5, 7)), 0).getDate();
       const nov = getConciliacionSat(state, empresa.id, {
-        fechaIni: `${year}-11-01`,
-        fechaFin: `${year}-11-30`,
+        fechaIni: `${periodo}-01`,
+        fechaFin: `${periodo}-${String(finMes).padStart(2, '0')}`,
         direccion: 'ALL',
         metodo: 'ALL',
         regimen: 'ALL',
@@ -1101,7 +1314,7 @@ export function runAssistantQuery(
       const faltantes = nov.detalle.filter((d) => d.estadoConciliacion !== 'coincide');
       return makeReply({
         vistaConsultada: `Conciliación SAT · #fiscal/visor`,
-        text: `Para revisar diferencias cuando sus facturas no cuadran contra el SAT, debe ingresar a **Conciliación SAT** (\`#fiscal/visor\` · Menú lateral → Control y cumplimiento → Conciliación SAT).\n\nAl corte SAT del **${formatShortDate(state.fecha_corte_sat)}**, **octubre ya se encuentra cuadrado en cero**, mientras que en **noviembre** ${faltantes.length === 0 ? 'tampoco existen diferencias pendientes' : `hay **${faltantes.length} diferencia(s)**: ${faltantes.map((f) => `el CFDI **${f.cfdi.serie}-${f.cfdi.folio}** de **${f.cfdi.nombre_emisor}** por **${formatMoney(f.cfdi.total_mxn, ocultarMontos)}** solo aparece en metadatos del SAT`).join(', ')}. Puede descargarlo en un clic desde esa pantalla`}.`,
+        text: `Para revisar diferencias cuando sus facturas no cuadran contra el SAT, debe ingresar a **Conciliación SAT** (\`#fiscal/visor\` · Menú lateral → Control y cumplimiento → Conciliación SAT).\n\n${state.fecha_corte_sat ? `Al corte SAT del **${formatShortDate(state.fecha_corte_sat)}**, en` : 'En'} **${periodoLabel}** ${faltantes.length === 0 ? 'no existen diferencias pendientes' : `hay **${faltantes.length} diferencia(s)**: ${faltantes.map((f) => `el CFDI **${f.cfdi.serie}-${f.cfdi.folio}** de **${f.cfdi.nombre_emisor}** por **${formatMoney(f.cfdi.total_mxn, ocultarMontos)}** solo aparece en metadatos del SAT`).join(', ')}. Puede descargarlo en un clic desde esa pantalla`}.`,
         table: {
           exportName: `Conciliacion_SAT_${empresa.rfc}`,
           headers: ['Tipo', 'SAT (#)', 'Portal (#)', 'Dif. (#)', 'Dif. Monto'],
@@ -1243,7 +1456,7 @@ export function runAssistantQuery(
             ],
           },
           actions: [{ label: `Abrir Impuestos IVA (${periodoLabel})`, route: 'iva', preset: { periodo } }],
-          followUps: [`¿Y cómo quedó el ISR de ${periodoLabel.split(' ')[0]}?`, '¿Qué gastos de octubre no son deducibles?'],
+          followUps: [`¿Y cómo quedó el ISR de ${periodoLabel.split(' ')[0]}?`, `¿Qué gastos de ${periodoLabel.split(' ')[0]} no son deducibles?`],
         },
         { lastPeriodo: periodo, lastYear: year, lastTopic: 'iva' },
       );
