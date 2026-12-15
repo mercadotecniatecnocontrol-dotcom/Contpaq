@@ -115,6 +115,7 @@ declare module 'node:fs' {
   export function renameSync(oldPath: string, newPath: string): void;
   export function unlinkSync(path: string): void;
   export function statSync(path: string): Stats;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
 
   const fsDefault: {
     existsSync: typeof existsSync;
@@ -124,6 +125,7 @@ declare module 'node:fs' {
     renameSync: typeof renameSync;
     unlinkSync: typeof unlinkSync;
     statSync: typeof statSync;
+    rmSync: typeof rmSync;
   };
   export default fsDefault;
 }
@@ -260,4 +262,8 @@ declare module 'node:events' {
     EventEmitter: typeof EventEmitter;
   };
   export default eventsDefault;
+}
+
+declare module 'node:url' {
+  export function fileURLToPath(url: string | URL): string;
 }
