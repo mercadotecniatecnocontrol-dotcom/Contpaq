@@ -2,6 +2,7 @@ import crypto, { type KeyObject, type X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { queueSecurityPush } from '../storage/supabaseSync';
 
 const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
 const VAULT_FILE_PATH = path.join(DATA_DIR, 'vault.enc.json');
@@ -95,6 +96,8 @@ function saveVaultStore(store: Record<string, VaultEncryptedRecord>): void {
     }
     throw err;
   }
+  // Solo viaja el contenido CIFRADO; la llave maestra se queda en la PC servidor
+  queueSecurityPush('vault', store);
 }
 
 export function clearEfirmaVault(empresaIds?: string[]): void {
