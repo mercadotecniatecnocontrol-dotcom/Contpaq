@@ -508,7 +508,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Perfil único: C.P. Nayra Mendoza */}
+        {/* Perfil único: Nayra Gutiérrez Alvarado */}
         <div className="relative" ref={roleRef}>
           <button
             type="button"
