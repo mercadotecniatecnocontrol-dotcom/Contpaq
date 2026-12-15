@@ -1,8 +1,8 @@
 name: Deploy Módulo Fiscal SAT to GitHub Pages
 
+# Publicación MANUAL: GitHub Pages solo sirve archivos estáticos y NO ejecuta el servidor /api
+# (login, carga de XML, e.firma). Mientras el servidor no esté alojado aparte, no publicar en cada push.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
