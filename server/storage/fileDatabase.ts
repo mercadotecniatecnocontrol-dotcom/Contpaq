@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { FiscalDatabaseState } from '../../src/types/fiscal';
 import { createInitialSeed } from '../../src/data/mockSeed';
 import { safeJsonParse, stripSensitiveSecrets } from '../../src/utils/security';
+import { queueStatePush, registerHydrateHooks } from './supabaseSync';
 
 const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
 const DB_FILE_PATH = path.join(DATA_DIR, 'fiscal_db.json');
@@ -148,7 +149,23 @@ class NodeFileStorageAdapter implements BackendStorageAdapter {
       throw err;
     }
     this.cache = sanitized;
+    queueStatePush(sanitized);
     return sanitized;
+  }
+
+  /** Reemplaza el archivo local con lo descargado de Supabase (sin volver a subirlo). */
+  replaceFromRemote(state: FiscalDatabaseState): void {
+    this.ensureDataDir();
+    const base = createCleanInitialState();
+    const merged = { ...base, ...state } as FiscalDatabaseState;
+    const tmpPath = `${DB_FILE_PATH}.${process.pid}.${Date.now()}.remote.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(merged, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    fs.renameSync(tmpPath, DB_FILE_PATH);
+    this.cache = null;
+  }
+
+  clearCache(): void {
+    this.cache = null;
   }
 
   resetState(): FiscalDatabaseState {
@@ -181,4 +198,17 @@ class NodeFileStorageAdapter implements BackendStorageAdapter {
   }
 }
 
-export const backendStorage: BackendStorageAdapter = new NodeFileStorageAdapter();
+const nodeFileAdapter = new NodeFileStorageAdapter();
+export const backendStorage: BackendStorageAdapter = nodeFileAdapter;
+
+registerHydrateHooks({
+  replaceLocalState: (state) => nodeFileAdapter.replaceFromRemote(state as FiscalDatabaseState),
+  loadLocalState: () => nodeFileAdapter.loadState(),
+  resetCaches: () => {
+    nodeFileAdapter.clearCache();
+    resetSecurityCaches.forEach((fn) => fn());
+  },
+});
+
+/** Otros módulos (auth) registran aquí cómo limpiar sus cachés tras la descarga inicial. */
+export const resetSecurityCaches: Array<() => void> = [];
