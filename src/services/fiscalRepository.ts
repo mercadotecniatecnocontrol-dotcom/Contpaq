@@ -166,6 +166,7 @@ export interface FiscalDataRepository {
     actor?: BackendActorHeaders,
   ): Promise<{
     ok: boolean;
+    error?: string;
     state?: FiscalDatabaseState;
     soapPreview?: SatSoapPreviewResponse;
   }>;
@@ -177,18 +178,23 @@ export interface FiscalDataRepository {
     empresaId: string,
     years: number[],
     actor?: BackendActorHeaders,
-  ): Promise<{ ok: boolean; requestsCreated?: number; state?: FiscalDatabaseState }>;
+  ): Promise<{ ok: boolean; error?: string; requestsCreated?: number; state?: FiscalDatabaseState }>;
+  clearEmpresaCfdisOnBackend(
+    empresaId: string,
+    actor?: BackendActorHeaders,
+  ): Promise<{ ok: boolean; error?: string; removed?: number; state?: FiscalDatabaseState }>;
   importBatchOnBackend(
     empresaId: string,
-    items: Array<{
-      cfdi: Cfdi;
-      conceptos: CfdiConcepto[];
-      relaciones: CfdiRelacion[];
-      pagos?: CfdiPago[];
-    }>,
+    xmls: Array<{ name: string; xml: string }>,
     sourceLabel: string,
     actor?: BackendActorHeaders,
-  ): Promise<{ ok: boolean; importedCount?: number; state?: FiscalDatabaseState }>;
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    importedCount?: number;
+    rechazados?: Array<{ archivo: string; motivo: string }>;
+    state?: FiscalDatabaseState;
+  }>;
   syncAspelOnBackend(
     empresaId: string,
     actor?: BackendActorHeaders,
@@ -453,7 +459,10 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
         headers: buildHeaders(actor),
         body: JSON.stringify({ empresaId }),
       });
-      if (!res.ok) return { ok: false };
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        return { ok: false, error: err?.error };
+      }
       const data = (await res.json()) as {
         ok: boolean;
         state?: FiscalDatabaseState;
@@ -494,7 +503,10 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
         headers: buildHeaders(actor),
         body: JSON.stringify({ empresaId, years }),
       });
-      if (!res.ok) return { ok: false };
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        return { ok: false, error: err?.error };
+      }
       const data = (await res.json()) as {
         ok: boolean;
         requestsCreated?: number;
@@ -508,12 +520,7 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
 
   async importBatchOnBackend(
     empresaId: string,
-    items: Array<{
-      cfdi: Cfdi;
-      conceptos: CfdiConcepto[];
-      relaciones: CfdiRelacion[];
-      pagos?: CfdiPago[];
-    }>,
+    xmls: Array<{ name: string; xml: string }>,
     sourceLabel: string,
     actor?: BackendActorHeaders,
   ) {
@@ -522,14 +529,39 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
         method: 'POST',
         credentials: 'same-origin',
         headers: buildHeaders(actor),
-        body: JSON.stringify({ empresaId, items, sourceLabel }),
+        body: JSON.stringify({ empresaId, xmls, sourceLabel }),
       });
-      if (!res.ok) return { ok: false };
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        return { ok: false, error: err?.error };
+      }
       const data = (await res.json()) as {
         ok: boolean;
         importedCount?: number;
+        rechazados?: Array<{ archivo: string; motivo: string }>;
         state?: FiscalDatabaseState;
       };
+      return data;
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  async clearEmpresaCfdisOnBackend(empresaId: string, actor?: BackendActorHeaders) {
+    try {
+      const res = await fetch(`${API_BASE}/empresa/clear-cfdis`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildHeaders(actor),
+        body: JSON.stringify({ empresaId }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok: boolean;
+        error?: string;
+        removed?: number;
+        state?: FiscalDatabaseState;
+      } | null;
+      if (!res.ok || !data) return { ok: false, error: data?.error };
       return data;
     } catch {
       return { ok: false };
