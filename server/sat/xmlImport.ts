@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DOMParser } from '@xmldom/xmldom';
 import type { Cfdi, CfdiConcepto, CfdiPago, CfdiRelacion, Empresa } from '../../src/types/fiscal';
 import { parseCfdiXml, setXmlParserFactory } from '../../src/utils/xmlParser';
+import { fetchRemoteXml, queueXmlDeleteEmpresa, queueXmlPush } from '../storage/supabaseSync';
 
 /**
  * El servidor lee cada XML por su cuenta: nunca confía en importes ya "leídos" por el navegador.
@@ -97,6 +98,7 @@ export function storeOriginalXml(empresaId: string, uuid: string, xml: string): 
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   if (!fs.existsSync(abs)) {
     fs.writeFileSync(abs, xml, { encoding: 'utf-8', mode: 0o600 });
+    queueXmlPush(empresaId, uuid.trim().toUpperCase(), xml);
   }
 }
 
@@ -106,8 +108,23 @@ export function readOriginalXml(empresaId: string, uuid: string): string | null 
   return fs.readFileSync(abs, 'utf-8');
 }
 
+/** Igual que readOriginalXml, pero si no está en esta PC lo baja de Supabase y lo guarda. */
+export async function readOriginalXmlAsync(empresaId: string, uuid: string): Promise<string | null> {
+  const local = readOriginalXml(empresaId, uuid);
+  if (local) return local;
+  const abs = xmlAbsolutePath(empresaId, uuid);
+  if (!abs) return null;
+  const remote = await fetchRemoteXml(empresaId, uuid.trim().toUpperCase());
+  if (remote) {
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, remote, { encoding: 'utf-8', mode: 0o600 });
+  }
+  return remote;
+}
+
 export function deleteEmpresaXmls(empresaId: string): void {
   if (!SAFE_ID_RE.test(empresaId)) return;
   const dir = path.join(XML_DIR, empresaId);
   if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  queueXmlDeleteEmpresa(empresaId);
 }
