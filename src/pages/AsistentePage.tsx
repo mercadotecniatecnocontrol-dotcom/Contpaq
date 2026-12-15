@@ -283,7 +283,7 @@ export const AsistentePage: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-slate-900">
-                Asistente Tecno · IA dedicada al Portal Fiscal SAT
+                Asistente Tecno · dedicado al Portal Fiscal SAT
               </p>
               <p className="text-[11px] text-slate-500">
                 Respuestas en tiempo real y análisis multi-documento sobre{' '}
