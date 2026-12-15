@@ -24,7 +24,8 @@ import {
   importCfdiBatchOnServer,
 } from './sat/satWebService';
 import { syncAspelPendingOnServer } from './contable/aspelSaeConnector';
-import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXml, storeOriginalXml } from './sat/xmlImport';
+import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXmlAsync, storeOriginalXml } from './sat/xmlImport';
+import { remoteReady } from './storage/supabaseSync';
 import {
   authenticateCredentials,
   changeUserPassword,
@@ -160,6 +161,14 @@ export async function handleApiRequest(
   const parsedUrl = new URL(rawUrl, 'http://127.0.0.1:3000');
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
+
+  // Primera petición: descarga/sube los datos de Supabase antes de atender nada
+  try {
+    await remoteReady();
+  } catch (err) {
+    sendJson(res, 503, { ok: false, error: (err as Error).message });
+    return true;
+  }
 
   const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
   const originAllowed = isAuthorizedOrigin(req, reqOrigin);
@@ -867,7 +876,7 @@ export async function handleApiRequest(
         sendJson(res, access.statusCode, { ok: false, error: access.error });
         return true;
       }
-      const xml = readOriginalXml(access.empresaId, uuid);
+      const xml = await readOriginalXmlAsync(access.empresaId, uuid);
       if (!xml) {
         sendJson(res, 404, {
           ok: false,
