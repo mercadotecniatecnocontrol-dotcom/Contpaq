@@ -489,7 +489,7 @@ const TOPIC_RULES: TopicRule[] = [
   },
   {
     topic: 'isr',
-    label: 'pre-determinación de ISR cobrado y deducciones',
+    label: 'pago provisional de ISR y deducciones',
     phrases: ['impuesto isr', 'deducciones isr', 'ingresos cobrados', 'base de isr', 'excluir de isr', 'cuanto de isr'],
     words: ['isr', 'deducciones', 'deduccion', 'deducible', 'deducibles'],
   },
