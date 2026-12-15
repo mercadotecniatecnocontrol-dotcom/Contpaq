@@ -265,18 +265,18 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     rutaHash: '#fiscal/indicadores',
     ubicacionMenu: 'Menú lateral → Control y cumplimiento → Indicadores',
     proposito:
-      'Combina inteligencia comercial y financiera (flujo cobrado/pagado vs facturado, ventas netas, compras netas, nómina, Top 5 clientes/proveedores y antigüedad de saldos CxC/CxP) con el motor de 13 reglas de auditoría preventiva del SAT y un creador de indicadores personalizados con IA.',
+      'Combina inteligencia comercial y financiera (flujo cobrado/pagado vs facturado, ventas netas, compras netas, nómina, Top 5 clientes/proveedores y antigüedad de saldos CxC/CxP) con el motor de 13 reglas de auditoría preventiva del SAT y un creador de indicadores personalizados en lenguaje natural.',
     seccionesYElementos: [
       'Pestaña 1 — Indicadores Financieros y Comerciales: muestra tarjetas comparativas Cobrado vs Facturado (Emitidos) y Pagado vs Facturado (Recibidos), KPIs de Ventas netas, Compras netas y Sueldos con % de variación contra el mes anterior.',
       'Gráfica anual interactiva con selector "$" (Montos MXN) y "%" (Variación mensual): permite visualizar la tendencia comercial de los 12 meses del ejercicio.',
       'Top 5 Clientes y Top 5 Proveedores + Antigüedad de Saldos (CxC y CxP): desglosa la cartera pendiente por vencer y vencida en 4 rangos (1–30 días, 31–60 días, 61–90 días y > 90 días).',
-      'Pestaña 2 — Indicadores de Consistencia y Riesgo SAT (13 Reglas + IA): audita automáticamente proveedores 69-B (EFOS), sustituciones tipo 04 con ambos CFDI vigentes, PUE con forma 99, pagos fuera de periodo, efectivo > $2,000, notas de crédito > ingreso y sobrepagos REP, permitiendo además crear nuevas reglas en lenguaje natural o con el constructor visual.',
+      'Pestaña 2 — Indicadores de Consistencia y Riesgo SAT (13 reglas + personalizadas): audita automáticamente proveedores 69-B (EFOS), sustituciones tipo 04 con ambos CFDI vigentes, PUE con forma 99, pagos fuera de periodo, efectivo > $2,000, notas de crédito > ingreso y sobrepagos REP, permitiendo además crear nuevas reglas en lenguaje natural o con el constructor visual.',
     ],
     dudasFrecuentes: [
       {
         pregunta: '¿Cómo creo un indicador personalizado con Inteligencia Artificial?',
         respuesta:
-          'En la pestaña "Riesgo y Consistencia SAT", escriba en la barra de IA lo que desea vigilar (por ejemplo: "Facturas en USD mayores a 50000" o "Gastos en efectivo") y pulse Generar; o bien pídalo directamente en este chat con la frase "Crear indicador con IA: ...".',
+          'En la pestaña "Riesgo y Consistencia SAT", escriba en la barra de texto lo que desea vigilar (por ejemplo: "Facturas en USD mayores a 50000" o "Gastos en efectivo") y pulse Generar; o bien pídalo directamente en este chat con la frase "Crear indicador: ...".',
       },
       {
         pregunta: '¿Cómo inspecciono las facturas que detonaron una alerta en un indicador?',
@@ -307,7 +307,7 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     followUps: [
       '¿Qué asuntos fiscales requieren atención urgente?',
       '¿Qué pasa si un proveedor está en lista 69-B?',
-      'Crear indicador con IA: Facturas en USD mayores a 50000',
+      'Crear indicador: Facturas en USD mayores a 50000',
     ],
   },
 
@@ -772,16 +772,16 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     rutaHash: '#fiscal/consumo',
     ubicacionMenu: 'Menú lateral → Control y cumplimiento → Usos y consumos',
     proposito:
-      'Transparenta las métricas de capacidad de la cuenta para la empresa activa: volumen de CFDIs del ejercicio frente al límite contratado, acervo de CFDIs históricos, consultas mensuales realizadas al Asistente Tecno IA y espacio de almacenamiento utilizado en la bóveda XML/PDF.',
+      'Transparenta las métricas de capacidad de la cuenta para la empresa activa: volumen de CFDIs del ejercicio frente al límite contratado, acervo de CFDIs históricos, consultas mensuales realizadas al Asistente Tecno y espacio de almacenamiento utilizado en la bóveda XML/PDF.',
     seccionesYElementos: [
-      'Barras de Progreso de Capacidad: 1) CFDIs del ejercicio actual vs límite anual; 2) Consultas mensuales al Asistente Tecno IA; 3) Almacenamiento documental en MB.',
+      'Barras de Progreso de Capacidad: 1) CFDIs del ejercicio actual vs límite anual; 2) Consultas mensuales al Asistente Tecno; 3) Almacenamiento documental en MB.',
       'Gráfica y Desglose Anual de CFDIs Históricos: muestra cuántos comprobantes están resguardados por cada ejercicio fiscal (2022 a 2026).',
     ],
     dudasFrecuentes: [
       {
         pregunta: '¿Qué ocurre cuando hago preguntas en el Asistente Tecno?',
         respuesta:
-          'El contador de "Consultas IA del mes" en esta pantalla se incrementa en tiempo real para llevar la trazabilidad de uso de la empresa activa.',
+          'El contador de "Consultas al asistente del mes" en esta pantalla se incrementa en tiempo real para llevar la trazabilidad de uso de la empresa activa.',
       },
     ],
     rutasRelacionadas: [
@@ -807,7 +807,7 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
 
   asistente: {
     route: 'asistente',
-    titulo: 'Asistente Tecno IA y Comprensión Multi-Documento',
+    titulo: 'Asistente Tecno y Comprensión Multi-Documento',
     nombreCorto: 'Asistente Tecno',
     rutaHash: '#fiscal/asistente',
     ubicacionMenu: 'Menú lateral → Panorama → Asistente Tecno (y botón flotante inferior derecho en todas las pantallas)',
