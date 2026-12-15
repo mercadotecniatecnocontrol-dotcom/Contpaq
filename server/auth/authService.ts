@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RolEmpresa } from '../../src/types/fiscal';
 import { safeJsonParse } from '../../src/utils/security';
+import { queueSecurityPush, type SecurityKey } from '../storage/supabaseSync';
+import { resetSecurityCaches } from '../storage/fileDatabase';
 
 const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
 const AUTH_USERS_PATH = path.join(DATA_DIR, 'auth_users.json');
@@ -168,9 +170,18 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
     }
     throw err;
   }
+  const remoteKey: Record<string, SecurityKey> = {
+    [AUTH_USERS_PATH]: 'auth_users',
+    [SESSIONS_PATH]: 'sessions',
+    [LOCKOUTS_PATH]: 'lockouts',
+  };
+  if (remoteKey[filePath]) queueSecurityPush(remoteKey[filePath], data);
 }
 
 let cachedUsers: StoredAuthUser[] | null = null;
+resetSecurityCaches.push(() => {
+  cachedUsers = null;
+});
 
 function loadUsers(): StoredAuthUser[] {
   ensureDataDir();
