@@ -178,7 +178,7 @@ export const CfdiDetailModal: React.FC = () => {
               type="button"
               onClick={() => setExpanded((v) => !v)}
               title={expanded ? 'Contraer panel' : 'Expandir panel'}
-              className="hidden rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex sm:items-center sm:gap-1 cursor-pointer"
+              className="btn btn-secondary btn-sm hidden sm:inline-flex sm:items-center sm:gap-1"
             >
               {expanded ? (
                 <>
@@ -210,7 +210,7 @@ export const CfdiDetailModal: React.FC = () => {
             <button
               type="button"
               onClick={() => openCfdiPdf(cfdi.uuid)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+              className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
             >
               <FileText className="h-3.5 w-3.5" />
               Descargar / Imprimir PDF
@@ -218,7 +218,7 @@ export const CfdiDetailModal: React.FC = () => {
             <button
               type="button"
               onClick={() => downloadSingleCfdiXml(cfdi, conceptos)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
             >
               <Download className="h-3.5 w-3.5" />
               Descargar XML
@@ -576,8 +576,8 @@ export const CfdiDetailModal: React.FC = () => {
 
           {/* Complemento Nómina 1.2 (si existe) */}
           {cfdi.nomina_info && (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
-              <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-800">
+            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+              <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-blue-800">
                 <Briefcase className="h-3.5 w-3.5" /> Complemento Nómina 1.2 ({cfdi.nomina_info.tipo_nomina})
               </h4>
               <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
