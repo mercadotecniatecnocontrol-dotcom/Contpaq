@@ -132,7 +132,7 @@ export const FloatingAssistant: React.FC = () => {
               type="button"
               disabled={assistantThinking}
               onClick={() => void explainCurrentPageWithAssistant(activeRoute)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[10px] font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              className="btn btn-primary btn-sm inline-flex shrink-0 items-center gap-1"
             >
               <HelpCircle className="h-3 w-3" />
               Explicar página
@@ -280,7 +280,7 @@ export const FloatingAssistant: React.FC = () => {
               <button
                 type="submit"
                 disabled={assistantThinking || (!input.trim() && pendingFiles.length === 0)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+                className="btn btn-primary btn-icon flex h-8 w-8 shrink-0 items-center justify-center"
                 aria-label="Enviar"
               >
                 <Send className="h-3.5 w-3.5" />
