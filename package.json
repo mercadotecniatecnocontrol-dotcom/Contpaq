@@ -8,6 +8,7 @@
     "dev": "vite",
     "server": "esbuild server/index.ts --bundle --platform=node --outfile=server/.dist/index.cjs && node server/.dist/index.cjs",
     "build": "tsc -b && vite build",
+    "build:vercel": "npm run build && node scripts/build-vercel.mjs",
     "preview": "vite preview",
     "start:lan": "npm run build && vite preview --host 0.0.0.0 --port 3000",
     "test": "esbuild tests/fiscalCalculations.test.ts --bundle --platform=node --outfile=tests/.dist/fiscal.test.cjs --log-level=warning && node tests/.dist/fiscal.test.cjs"
