@@ -391,7 +391,8 @@ export type FiscalRoute =
   | 'contable'
   | 'vinculaciones'
   | 'consumo'
-  | 'asistente';
+  | 'asistente'
+  | 'control_pagos';
 
 export interface PreferenciasNotificacion {
   cancelacion_proceso: boolean;
@@ -403,6 +404,44 @@ export interface PreferenciasNotificacion {
   canal_portal?: boolean;
   canal_email?: boolean;
   correo_destino?: string;
+}
+
+// Control de pagos por factura (parcialidades, comprobantes y trazabilidad)
+export interface ComprobantePagoArchivo {
+  id: string; // id del archivo guardado (fiscal.documentos_pdf)
+  nombre: string;
+  tipo: string; // application/pdf, image/jpeg, image/png
+  tamano: number;
+}
+
+export interface PagoRegistrado {
+  id: string;
+  fecha: string; // YYYY-MM-DD
+  monto: number; // en la moneda de la factura
+  referencia: string; // movimiento bancario / folio de transferencia
+  cuenta: string; // banco o cuenta de salida/entrada
+  comentario: string;
+  comprobantes: ComprobantePagoArchivo[];
+  registrado_por: string;
+  registrado_en: string;
+}
+
+export interface ParcialidadPlan {
+  id: string;
+  numero: number;
+  porcentaje: number;
+  monto: number;
+  fecha_programada: string; // YYYY-MM-DD o ''
+}
+
+export interface ControlPagoFactura {
+  id: string; // cp-<uuid>
+  empresa_id: string;
+  uuid: string;
+  plan: ParcialidadPlan[];
+  pagos: PagoRegistrado[];
+  historial: Array<{ fecha: string; usuario: string; accion: string; detalle: string }>;
+  actualizado: string;
 }
 
 export interface FiscalDatabaseState {
@@ -425,5 +464,7 @@ export interface FiscalDatabaseState {
   aspel_configs: ConfiguracionAspel[];
   consumos: ConsumoEmpresa[];
   lista_efos: ListaEfosEntry[];
+  /** Control de pagos por factura (se modifica solo por POST /api/control-pagos) */
+  control_pagos?: ControlPagoFactura[];
   fecha_corte_sat: string;
 }
