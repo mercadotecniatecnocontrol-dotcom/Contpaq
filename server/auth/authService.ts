@@ -60,6 +60,8 @@ interface StoredAuthUser extends PublicAuthUser {
   passwordPropia?: boolean;
   /** true cuando ya se le puso la contraseña inicial común (se aplica una sola vez) */
   inicialComunAplicada?: boolean;
+  /** Desde cuándo tiene contraseña temporal; vence a las 72 horas si no la cambia */
+  temporalDesde?: string;
   passwordHash: string;
   passwordSalt: string;
   activo: boolean;
@@ -282,6 +284,8 @@ export function generarPasswordTemporal(): string {
  * al entrar, la plataforma obliga a asignar una contraseña propia y la común deja de funcionar
  * para esa persona.
  */
+const TEMPORAL_VIGENCIA_MS = 72 * 60 * 60 * 1000;
+
 export function passwordInicialComun(): string {
   const p = String(process.env.FISCAL_PASSWORD_INICIAL || '').trim();
   return p.length >= 10 ? p : '';
@@ -308,6 +312,7 @@ export function aplicarPasswordInicialComun(correos: string[]): number {
       passwordSalt: salt,
       debeCambiarPassword: true,
       inicialComunAplicada: true,
+      temporalDesde: nowIso,
       actualizadoEn: nowIso,
     };
     cambiados.push(u.id);
@@ -346,6 +351,7 @@ export function upsertCuentaUsuario(payload: {
   const { hash, salt } = hashPassword(passwordTemporal);
   const nuevo: StoredAuthUser = {
     inicialComunAplicada: Boolean(comun),
+    temporalDesde: nowIso,
     id: `usr-${crypto.randomBytes(6).toString('hex')}`,
     nombre: payload.nombre || correo,
     correo,
@@ -376,6 +382,7 @@ export function restablecerPasswordUsuario(correo: string): { ok: boolean; passw
     passwordSalt: salt,
     activo: true,
     debeCambiarPassword: true,
+    temporalDesde: new Date().toISOString(),
     actualizadoEn: new Date().toISOString(),
   };
   saveUsers(users);
@@ -561,6 +568,20 @@ export function authenticateCredentials(payload: {
     };
   }
 
+  // Contraseña temporal vencida (72 h sin asignar la propia)
+  if (
+    foundUser.debeCambiarPassword &&
+    foundUser.temporalDesde &&
+    now - Date.parse(foundUser.temporalDesde) > TEMPORAL_VIGENCIA_MS
+  ) {
+    return {
+      ok: false,
+      statusCode: 401,
+      error:
+        'Tu contraseña temporal venció (tenías 72 horas para asignar la tuya). Pide a un administrador que la restablezca en Usuarios.',
+    };
+  }
+
   // Acceso correcto: limpiar bloqueos de esta cuenta/IP
   if (lockouts[ipLockKey] || lockouts[acctLockKey]) {
     delete lockouts[ipLockKey];
@@ -742,6 +763,7 @@ export function changeUserPassword(payload: {
     passwordSalt: salt,
     debeCambiarPassword: false,
     passwordPropia: true,
+    temporalDesde: undefined,
     actualizadoEn: new Date().toISOString(),
   };
   saveUsers(users);
