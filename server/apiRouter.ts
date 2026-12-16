@@ -21,7 +21,7 @@ import {
   inspectAndValidateEfirma,
   purgarPasswordsGuardadas,
 } from './crypto/efirmaVault';
-import { AREA_POR_ROL, aplicarUsuariosIniciales, upsertMembresia } from './auth/usuariosIniciales';
+import { AREA_POR_ROL, USUARIOS_INICIALES, aplicarUsuariosIniciales, upsertMembresia } from './auth/usuariosIniciales';
 import { getPpdPendientesCobro } from '../src/services/fiscalCalculations';
 import {
   buildSatAuthSoapEnvelope,
@@ -33,6 +33,8 @@ import { fetchRemoteDoc, queueDocPush, remoteReady } from './storage/supabaseSyn
 import { DATA_DIR, IS_SERVERLESS } from './runtime';
 import { consultarEstatusLote, descargarLista69b, parseLista69b } from './sat/satPublico';
 import {
+  INITIAL_ADMIN_EMAIL,
+  aplicarPasswordInicialComun,
   authenticateCredentials,
   changeUserPassword,
   desactivarCuentaUsuario,
@@ -194,6 +196,9 @@ function tareasDeArranque(): void {
     const state = backendStorage.loadState();
     const r = aplicarUsuariosIniciales(state);
     if (r.cambios) backendStorage.saveState(r.state);
+    // Primer acceso con la contraseña inicial común (FISCAL_PASSWORD_INICIAL) y cambio obligatorio
+    const n = aplicarPasswordInicialComun([INITIAL_ADMIN_EMAIL, ...USUARIOS_INICIALES.map((u) => u.correo)]);
+    if (n > 0) console.warn(`[Usuarios] ${n} cuenta(s) quedaron con la contraseña inicial y cambio obligatorio.`);
   } catch (err) {
     console.warn(`[Usuarios] No se pudieron crear las cuentas iniciales: ${(err as Error).message}`);
   }
