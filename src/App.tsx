@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { FiscalProvider, useFiscal } from './context/FiscalContext';
 import { LoginPage } from './pages/LoginPage';
 import { CambiarPasswordObligatorio } from './pages/CambiarPasswordObligatorio';
+import { useModalA11y } from './components/shared/useModalA11y';
 
 // El portal completo se carga de forma diferida y protegida únicamente después de iniciar sesión
 const AuthenticatedShell = React.lazy(() => import('./AuthenticatedShell'));
@@ -18,6 +19,8 @@ const LoadingScreen: React.FC<{ message: string }> = ({ message }) => (
 
 const FiscalShell: React.FC = () => {
   const { authUser, authLoading, dataLoading, backendOnline, reloadRemoteState, logout } = useFiscal();
+  // Esc, foco y Tab dentro de las ventanas emergentes de todo el portal
+  useModalA11y();
 
   if (authLoading) {
     return <LoadingScreen message="Verificando sesión activa..." />;
@@ -49,14 +52,14 @@ const FiscalShell: React.FC = () => {
           <button
             type="button"
             onClick={() => void reloadRemoteState()}
-            className="rounded-xl bg-[#0e4b85] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0b3c6c] cursor-pointer"
+            className="btn btn-primary btn-sm"
           >
             Reintentar
           </button>
           <button
             type="button"
             onClick={() => void logout()}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="btn btn-secondary"
           >
             Cerrar sesión
           </button>
