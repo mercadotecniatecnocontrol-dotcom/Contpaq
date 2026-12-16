@@ -126,7 +126,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
         )}
 
         {message.esAlerta && (
-          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-semibold text-red-800">
+          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-semibold text-rose-800">
             <ShieldAlert className="h-3 w-3" /> Avisos automáticos
           </div>
         )}
@@ -273,7 +273,7 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSaveIndicator(message)}
-                    className="btn-tactile rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    className="btn btn-primary btn-sm"
                   >
                     Aprobar y guardar indicador
                   </button>
