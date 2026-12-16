@@ -17,7 +17,7 @@ import path from 'node:path';
  * Sin ellas, la plataforma funciona solo con archivos locales como antes.
  */
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+import { DATA_DIR, IS_SERVERLESS } from '../runtime';
 const URL_BASE = String(process.env.SUPABASE_FISCAL_URL || '').trim().replace(/\/+$/, '');
 const SERVICE_KEY = String(process.env.SUPABASE_FISCAL_SERVICE_KEY || '').trim();
 
@@ -93,8 +93,40 @@ async function selectAll<T>(table: string, select: string, order: string): Promi
 // Cola de escrituras: se ejecutan en orden y nunca bloquean la respuesta al usuario
 // ---------------------------------------------------------------------------
 let queue: Promise<void> = Promise.resolve();
+let pendingError: string | null = null;
 function enqueue(label: string, job: () => Promise<void>): void {
-  queue = queue.then(job).catch((err) => log(`Error al guardar ${label}: ${(err as Error).message}`));
+  queue = queue.then(job).catch((err) => {
+    pendingError = `Error al guardar ${label}: ${(err as Error).message}`;
+    log(pendingError);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Versiones: cada guardado deja una marca en fiscal.seguridad. En Vercel puede haber varias
+// copias del servidor a la vez; antes de atender, cada una compara la marca y, si otra copia
+// guardó algo, vuelve a descargar solo lo que cambió (estado fiscal o seguridad).
+// ---------------------------------------------------------------------------
+type VersionKind = 'estado' | 'seguridad';
+let knownVer: Record<VersionKind, string> = { estado: '', seguridad: '' };
+
+async function readVersions(): Promise<Record<VersionKind, string>> {
+  const rows = (await rest(
+    'GET',
+    'seguridad',
+    `select=clave,valor&clave=in.${encodeURIComponent('(__ver_estado,__ver_seguridad)')}`,
+  )) as Array<{ clave: string; valor: unknown }>;
+  const out: Record<VersionKind, string> = { estado: '', seguridad: '' };
+  for (const r of rows) {
+    if (r.clave === '__ver_estado') out.estado = String(r.valor ?? '');
+    if (r.clave === '__ver_seguridad') out.seguridad = String(r.valor ?? '');
+  }
+  return out;
+}
+
+async function bumpVersion(kind: VersionKind): Promise<void> {
+  const token = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+  await upsert('seguridad', [{ clave: `__ver_${kind}`, valor: token, actualizado: new Date().toISOString() }], 'clave');
+  knownVer[kind] = token;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +186,7 @@ async function pushStateDiff(state: AnyState): Promise<void> {
   const { rows, config } = splitState(state);
   const nextPushed = new Map<string, Map<string, string>>();
 
+  let huboCambios = false;
   const colecciones = new Set([...rows.keys(), ...pushedRows.keys()]);
   for (const coleccion of colecciones) {
     const now = rows.get(coleccion) || new Map();
@@ -165,6 +198,7 @@ async function pushStateDiff(state: AnyState): Promise<void> {
       }
     }
     const removed = [...before.keys()].filter((id) => !now.has(id));
+    if (changed.length || removed.length) huboCambios = true;
     if (changed.length) await upsert('registros', changed, 'coleccion,id');
     for (let i = 0; i < removed.length; i += 100) {
       await rest(
@@ -189,6 +223,7 @@ async function pushStateDiff(state: AnyState): Promise<void> {
 
   pushedRows = nextPushed;
   pushedConfig = nextConfig;
+  if (huboCambios || cfgChanged.length) await bumpVersion('estado');
 }
 
 export function queueStatePush(state: unknown): void {
@@ -248,20 +283,31 @@ async function pullState(): Promise<AnyState | null> {
 // ---------------------------------------------------------------------------
 const securityTimers = new Map<SecurityKey, ReturnType<typeof setTimeout>>();
 
+const securityJobs = new Map<SecurityKey, () => void>();
+
 export function queueSecurityPush(clave: SecurityKey, valor: unknown): void {
   if (!isRemoteEnabled() || !hydrated) return;
   const snapshot = JSON.parse(JSON.stringify(valor ?? null));
   const prev = securityTimers.get(clave);
   if (prev) clearTimeout(prev);
+  const job = () => {
+    securityTimers.delete(clave);
+    securityJobs.delete(clave);
+    enqueue(`seguridad:${clave}`, async () => {
+      await upsert('seguridad', [{ clave, valor: snapshot, actualizado: new Date().toISOString() }], 'clave');
+      await bumpVersion('seguridad');
+    });
+  };
+  if (IS_SERVERLESS) {
+    // En Vercel no se puede esperar: se guarda antes de responder
+    job();
+    return;
+  }
+  securityJobs.set(clave, job);
   // Agrupa escrituras seguidas (p. ej. sesiones) en una sola cada 1.5 s
   securityTimers.set(
     clave,
-    setTimeout(() => {
-      securityTimers.delete(clave);
-      enqueue(`seguridad:${clave}`, () =>
-        upsert('seguridad', [{ clave, valor: snapshot, actualizado: new Date().toISOString() }], 'clave'),
-      );
-    }, 1500),
+    setTimeout(job, 1500),
   );
 }
 
@@ -314,6 +360,35 @@ export async function fetchRemoteXml(empresaId: string, uuid: string): Promise<s
 }
 
 // ---------------------------------------------------------------------------
+// PDFs de documentos fiscales → fiscal.documentos_pdf
+// ---------------------------------------------------------------------------
+export function queueDocPush(id: string, empresaId: string, tipo: string, pdfBase64: string): void {
+  if (!isRemoteEnabled() || !hydrated) return;
+  enqueue(`pdf ${id}`, () =>
+    upsert(
+      'documentos_pdf',
+      [{ id, empresa_id: empresaId, tipo, pdf_base64: pdfBase64, actualizado: new Date().toISOString() }],
+      'id',
+    ),
+  );
+}
+
+export async function fetchRemoteDoc(id: string): Promise<string | null> {
+  if (!isRemoteEnabled()) return null;
+  try {
+    const rows = (await rest(
+      'GET',
+      'documentos_pdf',
+      `select=pdf_base64&id=eq.${encodeURIComponent(id)}&limit=1`,
+    )) as Array<{ pdf_base64: string }>;
+    return rows[0]?.pdf_base64 ?? null;
+  } catch (err) {
+    log(`No se pudo leer el PDF ${id}: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Arranque: sincronización inicial (una sola vez, antes de atender peticiones)
 // ---------------------------------------------------------------------------
 let hydrated = false;
@@ -335,11 +410,17 @@ export function registerHydrateHooks(h: HydrateHooks): void {
 
 async function hydrate(): Promise<void> {
   if (!isRemoteEnabled()) {
+    if (IS_SERVERLESS) {
+      throw new Error('faltan las variables SUPABASE_FISCAL_URL y SUPABASE_FISCAL_SERVICE_KEY en Vercel.');
+    }
     log('Sin SUPABASE_FISCAL_URL / SUPABASE_FISCAL_SERVICE_KEY: se usan solo archivos locales.');
     hydrated = true;
     return;
   }
   if (!hooks) throw new Error('Hooks de almacenamiento no registrados.');
+
+  // Marcas de versión ANTES de descargar: si alguien guarda durante la descarga, se detecta después
+  const versiones = await readVersions();
 
   // 1) Seguridad
   const seg = await selectAll<{ clave: string; valor: unknown }>('seguridad', 'clave,valor', 'clave.asc');
@@ -395,8 +476,56 @@ async function hydrate(): Promise<void> {
   }
 
   hooks.resetCaches();
+  knownVer = versiones;
   hydrated = true;
   log('Conectado a Supabase (esquema fiscal).');
+}
+
+async function pullSecurityToLocal(): Promise<void> {
+  const seg = await selectAll<{ clave: string; valor: unknown }>('seguridad', 'clave,valor', 'clave.asc');
+  const segMap = new Map(seg.map((r) => [r.clave, r.valor]));
+  for (const [clave, file] of Object.entries(SECURITY_KEYS)) {
+    if (segMap.has(clave)) writeLocalJson(file, segMap.get(clave));
+  }
+}
+
+/**
+ * Vercel: antes de atender, si otra copia del servidor guardó algo, se descarga lo nuevo.
+ * Si hay otras peticiones en curso en esta misma copia no se recarga (para no pisar sus cambios
+ * a medio guardar); la siguiente petición lo hará.
+ */
+export async function syncBeforeRequest(otrasEnCurso: boolean): Promise<void> {
+  if (!IS_SERVERLESS || !isRemoteEnabled() || !hydrated || !hooks || otrasEnCurso) return;
+  await queue;
+  const v = await readVersions();
+  let recargado = false;
+  if (v.seguridad !== knownVer.seguridad) {
+    await pullSecurityToLocal();
+    recargado = true;
+  }
+  if (v.estado !== knownVer.estado) {
+    const remote = await pullState();
+    if (remote) hooks.replaceLocalState(remote);
+    recargado = true;
+  }
+  if (recargado) hooks.resetCaches();
+  knownVer = v;
+}
+
+/**
+ * Manda a Supabase todo lo pendiente y espera a que termine. En Vercel se llama antes de
+ * responder, porque al terminar la petición el proceso se congela. Devuelve el error, si hubo.
+ */
+export async function flushRemote(): Promise<string | null> {
+  for (const [clave, job] of [...securityJobs.entries()]) {
+    const t = securityTimers.get(clave);
+    if (t) clearTimeout(t);
+    job();
+  }
+  await queue;
+  const err = pendingError;
+  pendingError = null;
+  return err;
 }
 
 /** Se espera en cada petición /api/*; la primera dispara la sincronización inicial. */
