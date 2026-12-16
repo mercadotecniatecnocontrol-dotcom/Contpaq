@@ -121,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onToggleCollapse}
               title="Expandir menú lateral"
               aria-label="Expandir menú lateral"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 shadow-2xs hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+              className="btn btn-secondary btn-icon flex h-9 w-9 items-center justify-center shadow-2xs"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
@@ -163,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={onToggleCollapse}
                 title="Contraer menú lateral para ampliar tablas"
                 aria-label="Contraer menú lateral"
-                className="hidden rounded-lg border border-slate-200/80 bg-white p-1.5 text-slate-500 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:inline-flex cursor-pointer"
+                className="btn btn-secondary btn-icon hidden lg:inline-flex"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
