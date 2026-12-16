@@ -20,6 +20,7 @@ import {
   PanelLeftOpen,
   UserCircle2,
   HelpCircle,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { FiscalRoute } from '../../types/fiscal';
@@ -56,6 +57,10 @@ const NAV_GROUPS: NavGroup[] = [
       { route: 'iva', label: 'Impuestos IVA', icon: Percent },
       { route: 'isr', label: 'Impuestos ISR', icon: Calculator },
     ],
+  },
+  {
+    label: 'Pagos',
+    items: [{ route: 'control_pagos', label: 'Control de pagos', icon: Wallet }],
   },
   {
     label: 'Control y cumplimiento',
