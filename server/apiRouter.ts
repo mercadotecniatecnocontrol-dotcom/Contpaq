@@ -18,7 +18,10 @@ import {
   clearEfirmaVault,
   getPublicVaultStatus,
   inspectAndValidateEfirma,
+  purgarPasswordsGuardadas,
 } from './crypto/efirmaVault';
+import { AREA_POR_ROL, aplicarUsuariosIniciales, upsertMembresia } from './auth/usuariosIniciales';
+import { getPpdPendientesCobro } from '../src/services/fiscalCalculations';
 import {
   buildSatAuthSoapEnvelope,
   importCfdiBatchOnServer,
@@ -30,6 +33,9 @@ import { consultarEstatusLote, descargarLista69b, parseLista69b } from './sat/sa
 import {
   authenticateCredentials,
   changeUserPassword,
+  desactivarCuentaUsuario,
+  restablecerPasswordUsuario,
+  upsertCuentaUsuario,
   clearSessionCookie,
   extractSessionToken,
   getAuthenticatedSession,
@@ -150,6 +156,50 @@ function readRequestedEmpresaId(
   return { ok: true, empresaId: candidate };
 }
 
+// -------------------------------------------------------------------------
+// Rol efectivo: la interfaz usa el rol más alto que la persona tenga en sus empresas
+// (así un cambio de rol hecho en Usuarios se refleja al volver a entrar).
+// -------------------------------------------------------------------------
+const PESO_ROL: Record<string, number> = { consulta: 1, pagos: 2, contador: 3, propietario: 4 };
+function conRolEfectivo<T extends { correo: string; rol: string }>(user: T): T {
+  try {
+    const roles = [...getAuthorizedEmpresaRoles(backendStorage.loadState(), user.correo).values()];
+    if (roles.length === 0) return user;
+    const mejor = roles.sort((a, b) => (PESO_ROL[b] || 0) - (PESO_ROL[a] || 0))[0];
+    return { ...user, rol: mejor };
+  } catch {
+    return user;
+  }
+}
+
+// Tareas de arranque (una sola vez): cuentas iniciales y migración de la bóveda
+let arranqueHecho = false;
+function tareasDeArranque(): void {
+  if (arranqueHecho) return;
+  arranqueHecho = true;
+  try {
+    const state = backendStorage.loadState();
+    const r = aplicarUsuariosIniciales(state);
+    if (r.cambios) backendStorage.saveState(r.state);
+  } catch (err) {
+    console.warn(`[Usuarios] No se pudieron crear las cuentas iniciales: ${(err as Error).message}`);
+  }
+  try {
+    const n = purgarPasswordsGuardadas();
+    if (n > 0) console.warn(`[e.firma] Se eliminó la contraseña guardada de ${n} e.firma(s); ahora se pide en cada uso.`);
+  } catch {
+    // ignorar
+  }
+}
+
+// API de consulta para el Portal Tecnocontrol (solo por UUID exacto; nunca listados)
+const PORTAL_API_KEY = String(process.env.FISCAL_PORTAL_API_KEY || '').trim();
+function llavePortalValida(req: IncomingMessage): boolean {
+  const k = typeof req.headers['x-portal-key'] === 'string' ? req.headers['x-portal-key'].trim() : '';
+  if (!PORTAL_API_KEY || PORTAL_API_KEY.length < 24 || k.length !== PORTAL_API_KEY.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(k), Buffer.from(PORTAL_API_KEY));
+}
+
 export async function handleApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -166,6 +216,7 @@ export async function handleApiRequest(
   // Primera petición: descarga/sube los datos de Supabase antes de atender nada
   try {
     await remoteReady();
+    tareasDeArranque();
   } catch (err) {
     sendJson(res, 503, { ok: false, error: (err as Error).message });
     return true;
@@ -180,7 +231,7 @@ export async function handleApiRequest(
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-fiscal-empresa',
+      'Content-Type, Authorization, x-fiscal-empresa, x-portal-key',
     );
   }
 
@@ -295,7 +346,7 @@ export async function handleApiRequest(
       sendJson(res, 200, {
         ok: true,
         authenticated: session.authenticated,
-        user: session.user || null,
+        user: session.user ? conRolEfectivo(session.user) : null,
         expiresAt: session.expiresAt || null,
       });
       return true;
@@ -362,7 +413,7 @@ export async function handleApiRequest(
 
       sendJson(res, 200, {
         ok: true,
-        user: authRes.user,
+        user: conRolEfectivo(authRes.user),
         expiresAt: authRes.expiresAt,
       });
       return true;
@@ -403,6 +454,57 @@ export async function handleApiRequest(
       }
 
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 1.4 GET /api/portal/cfdi?uuid=A,B,C — Consulta para el Portal Tecnocontrol con llave de API.
+    //     Solo por UUID exacto (máx. 50), sin listados, para no exponer información de más.
+    if (method === 'GET' && pathname === '/api/portal/cfdi') {
+      if (!llavePortalValida(req)) {
+        sendJson(res, 401, { ok: false, error: 'Llave de API del Portal inválida o no configurada.' });
+        return true;
+      }
+      const uuids = String(parsedUrl.searchParams.get('uuid') || '')
+        .split(',')
+        .map((u) => u.trim().toUpperCase())
+        .filter((u) => /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(u))
+        .slice(0, 50);
+      if (uuids.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'Indica uno o más UUID válidos en ?uuid=' });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const saldos = new Map<string, number>();
+      for (const emp of state.empresas) {
+        for (const p of getPpdPendientesCobro(state, emp.id)) saldos.set(p.cfdi.uuid.toUpperCase(), p.pendiente);
+      }
+      const porUuid = new Map(state.cfdis.map((c) => [c.uuid.toUpperCase(), c]));
+      const resultados = uuids.map((u) => {
+        const c = porUuid.get(u);
+        if (!c) return { uuid: u, existe: false };
+        return {
+          uuid: u,
+          existe: true,
+          estatus_sat: c.estatus_sat,
+          ultima_verificacion_sat: c.ultima_verificacion_sat || null,
+          direccion: c.direccion === 'E' ? 'emitido' : 'recibido',
+          tipo: c.tipo,
+          serie: c.serie,
+          folio: c.folio,
+          fecha: c.fecha_fiscal,
+          rfc_emisor: c.rfc_emisor,
+          nombre_emisor: c.nombre_emisor,
+          rfc_receptor: c.rfc_receptor,
+          nombre_receptor: c.nombre_receptor,
+          moneda: c.moneda,
+          total: c.total,
+          total_mxn: c.total_mxn,
+          metodo_pago: c.metodo_pago,
+          saldo_pendiente_mxn: c.metodo_pago === 'PPD' && c.direccion === 'E' ? saldos.get(u) ?? 0 : null,
+          estatus_contable: c.estatus_contable || null,
+        };
+      });
+      sendJson(res, 200, { ok: true, resultados });
       return true;
     }
 
@@ -591,6 +693,7 @@ export async function handleApiRequest(
       const state = backendStorage.loadState();
       const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
         'propietario',
+        'contador',
       ]);
       if (!access.ok) {
         sendJson(res, access.statusCode, { ok: false, error: access.error });
@@ -636,6 +739,7 @@ export async function handleApiRequest(
       const state = backendStorage.loadState();
       const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
         'propietario',
+        'contador',
       ]);
       if (!access.ok) {
         sendJson(res, access.statusCode, { ok: false, error: access.error });
@@ -855,6 +959,128 @@ export async function handleApiRequest(
         rechazados: parsed.rechazados.slice(0, 200),
         state: filterStateForUser(saved, sessionUser),
       });
+      return true;
+    }
+
+    // 11a. POST /api/usuarios/cuenta — Alta (o actualización) de una persona con acceso real
+    if (method === 'POST' && pathname === '/api/usuarios/cuenta') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string; nombre?: string; correo?: string; rol?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const correo = String(body?.correo || '').trim().toLowerCase();
+      const rol = String(body?.rol || '') as 'propietario' | 'contador' | 'pagos' | 'consulta';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo) || correo.length > 160) {
+        sendJson(res, 400, { ok: false, error: 'Correo inválido.' });
+        return true;
+      }
+      if (!['propietario', 'contador', 'pagos', 'consulta'].includes(rol)) {
+        sendJson(res, 400, { ok: false, error: 'Rol inválido.' });
+        return true;
+      }
+      const nombre = String(body?.nombre || correo.split('@')[0]).trim().slice(0, 120);
+      const cuenta = upsertCuentaUsuario({ nombre, correo, rol, area: AREA_POR_ROL[rol] });
+      const nowIso = new Date().toISOString();
+      let next = upsertMembresia(state, {
+        empresaId: access.empresaId,
+        usuarioId: cuenta.user.id,
+        nombre,
+        correo,
+        rol,
+        invitadoPor: sessionUser.nombre,
+      });
+      next = {
+        ...next,
+        bitacora: [
+          {
+            id: `bit-usr-${Date.now()}`,
+            empresa_id: access.empresaId,
+            usuario: sessionUser.nombre,
+            rol: access.rol,
+            modulo: 'Usuarios',
+            accion: cuenta.creada ? 'Alta de usuario' : 'Actualización de usuario',
+            detalle: `${correo} con rol "${rol}".`,
+            fecha: nowIso,
+          },
+          ...next.bitacora,
+        ],
+      };
+      const saved = backendStorage.saveState(next);
+      sendJson(res, 200, {
+        ok: true,
+        creada: cuenta.creada,
+        passwordTemporal: cuenta.passwordTemporal,
+        state: filterStateForUser(saved, sessionUser),
+      });
+      return true;
+    }
+
+    // 11b. POST /api/usuarios/restablecer — Nueva contraseña temporal para una persona de la empresa
+    // 11c. POST /api/usuarios/baja — Quita el acceso a la empresa (y desactiva la cuenta si no tiene otras)
+    if (method === 'POST' && (pathname === '/api/usuarios/restablecer' || pathname === '/api/usuarios/baja')) {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string; correo?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const correo = String(body?.correo || '').trim().toLowerCase();
+      const miembro = state.usuarios.find(
+        (u) => u.empresa_id === access.empresaId && u.correo.trim().toLowerCase() === correo,
+      );
+      if (!miembro) {
+        sendJson(res, 404, { ok: false, error: 'Esa persona no tiene acceso a esta empresa.' });
+        return true;
+      }
+      if (correo === sessionUser.correo.trim().toLowerCase() && pathname === '/api/usuarios/baja') {
+        sendJson(res, 400, { ok: false, error: 'No puedes quitarte el acceso a ti mismo.' });
+        return true;
+      }
+      const nowIso = new Date().toISOString();
+      if (pathname === '/api/usuarios/restablecer') {
+        const r = restablecerPasswordUsuario(correo);
+        if (!r.ok) {
+          sendJson(res, 404, { ok: false, error: r.error });
+          return true;
+        }
+        const saved = backendStorage.saveState({
+          ...state,
+          bitacora: [
+            { id: `bit-rst-${Date.now()}`, empresa_id: access.empresaId, usuario: sessionUser.nombre, rol: access.rol, modulo: 'Usuarios', accion: 'Restablecer contraseña', detalle: `Contraseña temporal generada para ${correo}.`, fecha: nowIso },
+            ...state.bitacora,
+          ],
+        });
+        sendJson(res, 200, { ok: true, passwordTemporal: r.passwordTemporal, state: filterStateForUser(saved, sessionUser) });
+        return true;
+      }
+      const usuarios = state.usuarios.filter((u) => u !== miembro);
+      const otrasEmpresas = usuarios.some((u) => u.correo.trim().toLowerCase() === correo);
+      if (!otrasEmpresas) desactivarCuentaUsuario(correo);
+      const saved = backendStorage.saveState({
+        ...state,
+        usuarios,
+        bitacora: [
+          { id: `bit-baja-${Date.now()}`, empresa_id: access.empresaId, usuario: sessionUser.nombre, rol: access.rol, modulo: 'Usuarios', accion: 'Baja de usuario', detalle: `Se retiró el acceso de ${correo}.`, fecha: nowIso },
+          ...state.bitacora,
+        ],
+      });
+      sendJson(res, 200, { ok: true, state: filterStateForUser(saved, sessionUser) });
       return true;
     }
 
