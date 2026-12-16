@@ -89,6 +89,8 @@ export interface AuthUserProfile {
   rol: RolEmpresa;
   area: string;
   ultimoAcceso?: string;
+  /** Contraseña temporal: debe cambiarse antes de usar la plataforma */
+  debeCambiarPassword?: boolean;
 }
 
 export interface SatSoapPreviewResponse {
