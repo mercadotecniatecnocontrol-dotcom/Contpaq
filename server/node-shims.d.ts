@@ -266,6 +266,16 @@ declare module 'node:events' {
   export default eventsDefault;
 }
 
+declare module 'node:zlib' {
+  export function gunzipSync(buf: Uint8Array, options?: { maxOutputLength?: number }): Buffer;
+  export function gzipSync(buf: Uint8Array | string, options?: { level?: number }): Buffer;
+  const zlibDefault: {
+    gunzipSync: typeof gunzipSync;
+    gzipSync: typeof gzipSync;
+  };
+  export default zlibDefault;
+}
+
 declare module 'node:url' {
   export function fileURLToPath(url: string | URL): string;
 }
