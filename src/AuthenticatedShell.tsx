@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useFiscal } from './context/FiscalContext';
 import { Sidebar } from './components/layout/Sidebar';
@@ -27,6 +27,7 @@ import { ContablePage } from './pages/ContablePage';
 import { VinculacionesPage } from './pages/VinculacionesPage';
 import { ConsumoPage } from './pages/ConsumoPage';
 import { AsistentePage } from './pages/AsistentePage';
+import { ControlPagosPage } from './pages/ControlPagosPage';
 
 const SIDEBAR_STORAGE_KEY = 'tecnocontrol_sidebar_collapsed';
 
@@ -43,6 +44,29 @@ const AuthenticatedShell: React.FC = () => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [allNotifsOpen, setAllNotifsOpen] = useState(false);
+
+  // Solo una ventana a la vez: abrir una cierra las demás
+  const abrirPerfil = () => {
+    setHelpOpen(false);
+    setAllNotifsOpen(false);
+    setProfileOpen(true);
+  };
+  const abrirAyuda = () => {
+    setProfileOpen(false);
+    setAllNotifsOpen(false);
+    setHelpOpen(true);
+  };
+  const abrirNotificaciones = () => {
+    setProfileOpen(false);
+    setHelpOpen(false);
+    setAllNotifsOpen(true);
+  };
+  // Al cambiar de sección se cierran
+  useEffect(() => {
+    setProfileOpen(false);
+    setHelpOpen(false);
+    setAllNotifsOpen(false);
+  }, [activeRoute]);
 
   const handleToggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -64,6 +88,8 @@ const AuthenticatedShell: React.FC = () => {
         return <EfirmaPage />;
       case 'usuarios':
         return <UsuariosPage />;
+      case 'control_pagos':
+        return <ControlPagosPage />;
       case 'sincronizacion':
         return <SincronizacionPage />;
       case 'emitidos':
@@ -102,8 +128,8 @@ const AuthenticatedShell: React.FC = () => {
         onCloseMobile={() => setMobileMenuOpen(false)}
         collapsed={sidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
-        onOpenProfile={() => setProfileOpen(true)}
-        onOpenHelp={() => setHelpOpen(true)}
+        onOpenProfile={abrirPerfil}
+        onOpenHelp={abrirAyuda}
       />
 
       <div
@@ -113,9 +139,9 @@ const AuthenticatedShell: React.FC = () => {
       >
         <TopBar
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
-          onOpenHelp={() => setHelpOpen(true)}
-          onOpenAllNotifications={() => setAllNotifsOpen(true)}
+          onOpenProfile={abrirPerfil}
+          onOpenHelp={abrirAyuda}
+          onOpenAllNotifications={abrirNotificaciones}
         />
 
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
