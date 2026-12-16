@@ -127,7 +127,7 @@ export const ColumnConfigMenu: React.FC<ColumnConfigMenuProps> = ({
         type="button"
         onClick={() => setOpen((o) => !o)}
         title="Configurar y ordenar columnas visibles"
-        className="btn-tactile group inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+        className="btn btn-secondary btn-sm group inline-flex items-center gap-1.5"
       >
         <Settings2
           className={`h-3.5 w-3.5 text-slate-500 transition-transform duration-300 ${
