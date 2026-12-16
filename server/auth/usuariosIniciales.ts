@@ -12,7 +12,7 @@ import { upsertCuentaUsuario } from './authService';
 export const EMPRESA_HEDMA_ID = 'emp-hedma';
 const MARCA = 'Configuración inicial';
 
-const USUARIOS_INICIALES: Array<{ nombre: string; correo: string; rol: RolEmpresa; area: string }> = [
+export const USUARIOS_INICIALES: Array<{ nombre: string; correo: string; rol: RolEmpresa; area: string }> = [
   { nombre: 'Paloma Pinedo', correo: 'p.pinedo@tecnocontrol.com.mx', rol: 'propietario', area: 'Dirección' },
   { nombre: 'Martín de la O', correo: 'm.delao@tecnocontrol.com.mx', rol: 'propietario', area: 'Dirección' },
   { nombre: 'Cristina Acosta', correo: 'c.acosta@tecnocontrol.com.mx', rol: 'propietario', area: 'Gerencia Administrativa' },
