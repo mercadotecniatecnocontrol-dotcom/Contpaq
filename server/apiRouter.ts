@@ -26,6 +26,7 @@ import {
 import { syncAspelPendingOnServer } from './contable/aspelSaeConnector';
 import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXmlAsync, storeOriginalXml } from './sat/xmlImport';
 import { remoteReady } from './storage/supabaseSync';
+import { consultarEstatusLote, descargarLista69b, parseLista69b } from './sat/satPublico';
 import {
   authenticateCredentials,
   changeUserPassword,
@@ -854,6 +855,155 @@ export async function handleApiRequest(
         rechazados: parsed.rechazados.slice(0, 200),
         state: filterStateForUser(saved, sessionUser),
       });
+      return true;
+    }
+
+    // 10c. POST /api/sat/estatus — Verifica en el SAT (servicio público) si cada CFDI sigue vigente
+    if (method === 'POST' && pathname === '/api/sat/estatus') {
+      const raw = await readRequestBody(req);
+      const body = safeJsonParse<{ empresaId?: string; uuids?: string[] }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario', 'contador']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const filtro = Array.isArray(body?.uuids) && body!.uuids.length > 0 ? new Set(body!.uuids.map((u) => String(u).toUpperCase())) : null;
+      const MAX_POR_CONSULTA = 300;
+      const pendientes = state.cfdis
+        .filter(
+          (c) =>
+            c.empresa_id === access.empresaId &&
+            !c.solo_en_sat &&
+            (filtro ? filtro.has(c.uuid.toUpperCase()) : c.estatus_sat !== 'cancelado'),
+        )
+        .sort((a, b) => (a.ultima_verificacion_sat || '').localeCompare(b.ultima_verificacion_sat || ''))
+        .slice(0, MAX_POR_CONSULTA);
+      if (pendientes.length === 0) {
+        sendJson(res, 200, { ok: true, revisados: 0, cambios: [], noEncontrados: 0, errores: 0, restantes: 0, state: filterStateForUser(state, sessionUser) });
+        return true;
+      }
+      const resultados = await consultarEstatusLote(pendientes);
+      const nowIso = new Date().toISOString();
+      const porUuid = new Map(resultados.map((r) => [r.uuid, r]));
+      const cambios: Array<{ uuid: string; folio: string; antes: string; ahora: string }> = [];
+      let noEncontrados = 0;
+      let errores = 0;
+      const fresh = backendStorage.loadState();
+      const cfdis = fresh.cfdis.map((c) => {
+        const r = c.empresa_id === access.empresaId ? porUuid.get(c.uuid) : undefined;
+        if (!r) return c;
+        if (!r.ok) {
+          errores++;
+          return c;
+        }
+        if (!r.nuevoEstatus) {
+          noEncontrados++;
+          return { ...c, ultima_verificacion_sat: nowIso };
+        }
+        if (r.nuevoEstatus !== c.estatus_sat) {
+          cambios.push({ uuid: c.uuid, folio: [c.serie, c.folio].filter(Boolean).join('-'), antes: c.estatus_sat, ahora: r.nuevoEstatus });
+        }
+        return {
+          ...c,
+          estatus_sat: r.nuevoEstatus,
+          fecha_cancelacion:
+            r.nuevoEstatus === 'cancelado' ? c.fecha_cancelacion || nowIso.slice(0, 10) : r.nuevoEstatus === 'vigente' ? null : c.fecha_cancelacion,
+          ultima_verificacion_sat: nowIso,
+        };
+      });
+      const restantes = state.cfdis.filter(
+        (c) => c.empresa_id === access.empresaId && !c.solo_en_sat && c.estatus_sat !== 'cancelado',
+      ).length - pendientes.length;
+      const saved = backendStorage.saveState({
+        ...fresh,
+        cfdis,
+        bitacora: [
+          {
+            id: `bit-estatus-${Date.now()}`,
+            empresa_id: access.empresaId,
+            usuario: sessionUser.nombre,
+            rol: access.rol,
+            modulo: 'Sincronización',
+            accion: 'Verificación de estatus SAT',
+            detalle: `Se revisaron ${pendientes.length} CFDI: ${cambios.length} cambio(s), ${noEncontrados} no encontrado(s), ${errores} sin respuesta.`,
+            fecha: nowIso,
+          },
+          ...fresh.bitacora,
+        ],
+      });
+      sendJson(res, 200, {
+        ok: true,
+        revisados: pendientes.length,
+        cambios,
+        noEncontrados,
+        errores,
+        restantes: Math.max(0, restantes),
+        state: filterStateForUser(saved, sessionUser),
+      });
+      return true;
+    }
+
+    // 10d. POST /api/sat/lista69b — Actualiza la lista 69-B (descarga del SAT o CSV subido)
+    if (method === 'POST' && pathname === '/api/sat/lista69b') {
+      const raw = await readRequestBody(req, MAX_BATCH_BODY_BYTES);
+      const body = safeJsonParse<{ empresaId?: string; csv?: string }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario', 'contador']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      let lista;
+      try {
+        const csv = typeof body?.csv === 'string' && body.csv.length > 0 ? body.csv : await descargarLista69b();
+        lista = parseLista69b(csv);
+      } catch (err) {
+        sendJson(res, 502, {
+          ok: false,
+          error: `No fue posible obtener la lista 69-B: ${(err as Error).message}. Descarga el archivo "Listado completo 69-B" del portal del SAT y súbelo manualmente.`,
+        });
+        return true;
+      }
+      if (lista.length < 100) {
+        sendJson(res, 422, { ok: false, error: `El archivo solo trae ${lista.length} registros válidos; no parece el listado completo.` });
+        return true;
+      }
+      const fresh = backendStorage.loadState();
+      const nowIso = new Date().toISOString();
+      const resumen = {
+        total: lista.length,
+        definitivos: lista.filter((e) => e.situacion === 'Definitivo').length,
+        presuntos: lista.filter((e) => e.situacion === 'Presunto').length,
+      };
+      const saved = backendStorage.saveState({
+        ...fresh,
+        lista_efos: lista,
+        bitacora: [
+          {
+            id: `bit-69b-${Date.now()}`,
+            empresa_id: access.empresaId,
+            usuario: sessionUser.nombre,
+            rol: access.rol,
+            modulo: 'Indicadores',
+            accion: 'Actualización lista 69-B',
+            detalle: `${resumen.total} contribuyentes (${resumen.definitivos} definitivos, ${resumen.presuntos} presuntos).`,
+            fecha: nowIso,
+          },
+          ...fresh.bitacora,
+        ],
+      });
+      sendJson(res, 200, { ok: true, ...resumen, state: filterStateForUser(saved, sessionUser) });
       return true;
     }
 
