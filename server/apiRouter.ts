@@ -33,6 +33,13 @@ import { fetchRemoteDoc, queueDocPush, remoteReady } from './storage/supabaseSyn
 import { DATA_DIR, IS_SERVERLESS } from './runtime';
 import { consultarEstatusLote, descargarLista69b, parseLista69b } from './sat/satPublico';
 import {
+  type AccionControlPago,
+  type ArchivoEntrante,
+  aplicarAccion,
+  buscarComprobante,
+  validarArchivos,
+} from './pagos/controlPagos';
+import {
   INITIAL_ADMIN_EMAIL,
   aplicarPasswordInicialComun,
   authenticateCredentials,
@@ -1362,6 +1369,121 @@ export async function handleApiRequest(
         linkedCount,
         state: filterStateForUser(saved, sessionUser),
       });
+      return true;
+    }
+
+    // 12c. POST /api/control-pagos — Parcialidades, pagos y comprobantes por factura
+    //      Edita: propietario y pagos. El historial lo firma el servidor con la sesión.
+    if (method === 'POST' && pathname === '/api/control-pagos') {
+      const raw = await readRequestBody(req, MAX_PDF_UPLOAD_BODY_BYTES);
+      const body = safeJsonParse<{
+        empresaId?: string;
+        uuid?: string;
+        accion?: string;
+        plan?: Array<{ porcentaje?: number; monto?: number; fecha_programada?: string }>;
+        pago?: { fecha?: string; monto?: number; referencia?: string; cuenta?: string; comentario?: string };
+        archivos?: ArchivoEntrante[];
+        pagoId?: string;
+        motivo?: string;
+      }>(raw);
+      const empInput = readRequestedEmpresaId(req, body?.empresaId);
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario', 'pagos']);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const uuid = String(body?.uuid || '').trim().toUpperCase();
+      const cfdi = state.cfdis.find((c) => c.empresa_id === access.empresaId && c.uuid.toUpperCase() === uuid);
+      if (!cfdi) {
+        sendJson(res, 404, { ok: false, error: 'No se encontró esa factura.' });
+        return true;
+      }
+      const maxArchivos = (IS_SERVERLESS ? 3 : 10) * 1024 * 1024;
+      const archivos = validarArchivos(body?.archivos, maxArchivos);
+      if (!archivos.ok) {
+        sendJson(res, 422, { ok: false, error: archivos.error });
+        return true;
+      }
+      const accion = String(body?.accion || '');
+      let a: AccionControlPago;
+      if (accion === 'plan') a = { accion: 'plan', plan: body?.plan || [] };
+      else if (accion === 'pago') a = { accion: 'pago', pago: body?.pago || {}, archivos: archivos.archivos };
+      else if (accion === 'comprobantes')
+        a = { accion: 'comprobantes', pagoId: String(body?.pagoId || ''), archivos: archivos.archivos };
+      else if (accion === 'eliminar_pago')
+        a = { accion: 'eliminar_pago', pagoId: String(body?.pagoId || ''), motivo: String(body?.motivo || '') };
+      else {
+        sendJson(res, 400, { ok: false, error: 'Acción no válida.' });
+        return true;
+      }
+      const r = aplicarAccion(state, cfdi, sessionUser.nombre, a);
+      if (!r.ok) {
+        sendJson(res, 422, { ok: false, error: r.error });
+        return true;
+      }
+      // Guardar los archivos (local como caché + Supabase)
+      if (archivos.archivos.length > 0) {
+        if (!fs.existsSync(DOCS_STORAGE_DIR)) fs.mkdirSync(DOCS_STORAGE_DIR, { recursive: true });
+        for (const f of archivos.archivos) {
+          fs.writeFileSync(path.join(DOCS_STORAGE_DIR, f.meta.id), Buffer.from(f.base64, 'base64'), { mode: 0o600 });
+          queueDocPush(f.meta.id, access.empresaId, `comprobante:${f.meta.tipo}`, f.base64);
+        }
+      }
+      const saved = backendStorage.saveState(r.state);
+      sendJson(res, 200, { ok: true, state: filterStateForUser(saved, sessionUser) });
+      return true;
+    }
+
+    // 12d. GET /api/control-pagos/comprobante — Descarga un comprobante de pago de la empresa
+    if (method === 'GET' && pathname === '/api/control-pagos/comprobante') {
+      const empInput = readRequestedEmpresaId(req, parsedUrl.searchParams.get('empresaId'));
+      if (!empInput.ok) {
+        sendJson(res, 400, { ok: false, error: empInput.error });
+        return true;
+      }
+      const state = backendStorage.loadState();
+      const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, [
+        'propietario',
+        'contador',
+        'pagos',
+        'consulta',
+      ]);
+      if (!access.ok) {
+        sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      const archivoId = String(parsedUrl.searchParams.get('id') || '');
+      const meta = /^comp-[0-9a-f]{20}$/.test(archivoId) ? buscarComprobante(state, access.empresaId, archivoId) : null;
+      if (!meta) {
+        sendJson(res, 404, { ok: false, error: 'Comprobante no encontrado.' });
+        return true;
+      }
+      const archivo = path.join(DOCS_STORAGE_DIR, archivoId);
+      if (!fs.existsSync(archivo)) {
+        const remoto = await fetchRemoteDoc(archivoId);
+        if (remoto) {
+          if (!fs.existsSync(DOCS_STORAGE_DIR)) fs.mkdirSync(DOCS_STORAGE_DIR, { recursive: true });
+          fs.writeFileSync(archivo, Buffer.from(remoto, 'base64'), { mode: 0o600 });
+        }
+      }
+      if (!fs.existsSync(archivo)) {
+        sendJson(res, 404, { ok: false, error: 'El archivo del comprobante no está disponible.' });
+        return true;
+      }
+      const buf = fs.readFileSync(archivo);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', meta.tipo);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Content-Disposition', `inline; filename="${sanitizeFileName(meta.nombre)}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; object-src 'self'; frame-ancestors 'self'");
+      res.end(buf);
       return true;
     }
 
