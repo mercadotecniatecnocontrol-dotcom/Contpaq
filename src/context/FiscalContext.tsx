@@ -172,7 +172,8 @@ function parseHashRoute(): FiscalRoute {
 export function canAccessRoute(rol: RolEmpresa, route: FiscalRoute): boolean {
   if (rol === 'propietario') return true;
   if (rol === 'contador') {
-    return route !== 'efirma';
+    // Contabilidad administra la e.firma (la contraseña se pide en cada uso)
+    return true;
   }
   if (rol === 'consulta') {
     return route !== 'efirma' && route !== 'usuarios';
