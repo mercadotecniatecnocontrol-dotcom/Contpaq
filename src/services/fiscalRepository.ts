@@ -13,6 +13,40 @@ const LEGACY_STORAGE_KEY = 'tecnocontrol_fiscal_db_v1';
 const LEGACY_CHAT_HISTORY_KEY = 'tecnocontrol_assistant_history_v1';
 const API_BASE = '/api';
 
+/**
+ * Los envíos grandes se comprimen (gzip) antes de mandarlos: en Vercel cada petición puede
+ * pesar máximo 4.5 MB. El servidor los descomprime (también en la PC).
+ */
+export async function cuerpoJson(payload: unknown): Promise<{ body: BodyInit; headers: Record<string, string> }> {
+  const json = JSON.stringify(payload);
+  if (json.length < 256 * 1024 || typeof CompressionStream === 'undefined') return { body: json, headers: {} };
+  try {
+    const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+    const body = await new Response(stream).arrayBuffer();
+    return { body, headers: { 'Content-Encoding': 'gzip' } };
+  } catch {
+    return { body: json, headers: {} };
+  }
+}
+
+/** Parte la carga de XML en lotes chicos (por peso y cantidad). */
+function partirEnLotes<T extends { xml: string }>(items: T[], maxChars = 6 * 1024 * 1024, maxItems = 400): T[][] {
+  const lotes: T[][] = [];
+  let actual: T[] = [];
+  let peso = 0;
+  for (const it of items) {
+    if (actual.length > 0 && (peso + it.xml.length > maxChars || actual.length >= maxItems)) {
+      lotes.push(actual);
+      actual = [];
+      peso = 0;
+    }
+    actual.push(it);
+    peso += it.xml.length;
+  }
+  if (actual.length > 0) lotes.push(actual);
+  return lotes;
+}
+
 export function createEmptyFiscalState(): FiscalDatabaseState {
   return {
     empresas: [],
@@ -323,14 +357,18 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
   }
 
   save(state: FiscalDatabaseState, actor?: BackendActorHeaders): void {
-    void fetch(`${API_BASE}/state`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: buildHeaders(actor),
-      body: JSON.stringify({ state: stripSensitiveSecrets(state) }),
-    }).catch(() => {
-      // Ignorar fallo transitorio de red
-    });
+    void cuerpoJson({ state: stripSensitiveSecrets(state) })
+      .then(({ body, headers }) =>
+        fetch(`${API_BASE}/state`, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { ...buildHeaders(actor), ...headers },
+          body,
+        }),
+      )
+      .catch(() => {
+        // Ignorar fallo transitorio de red
+      });
   }
 
   async reset(actor?: BackendActorHeaders): Promise<FiscalDatabaseState | null> {
@@ -526,27 +564,39 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
     sourceLabel: string,
     actor?: BackendActorHeaders,
   ) {
-    try {
-      const res = await fetch(`${API_BASE}/sat/import-batch`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: buildHeaders(actor),
-        body: JSON.stringify({ empresaId, xmls, sourceLabel }),
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => null)) as { error?: string } | null;
-        return { ok: false, error: err?.error };
+    let importedCount = 0;
+    const rechazados: Array<{ archivo: string; motivo: string }> = [];
+    let state: FiscalDatabaseState | undefined;
+    const lotes = partirEnLotes(xmls);
+    for (let i = 0; i < lotes.length; i++) {
+      const avance = importedCount > 0 ? ` Se alcanzaron a guardar ${importedCount} comprobante(s); vuelve a cargar el archivo para completar.` : '';
+      try {
+        const { body, headers } = await cuerpoJson({ empresaId, xmls: lotes[i], sourceLabel });
+        const res = await fetch(`${API_BASE}/sat/import-batch`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { ...buildHeaders(actor), ...headers },
+          body,
+        });
+        if (!res.ok) {
+          const err = (await res.json().catch(() => null)) as { error?: string } | null;
+          return { ok: false, error: `${err?.error || 'No fue posible guardar los comprobantes en el servidor.'}${avance}` };
+        }
+        const data = (await res.json()) as {
+          ok: boolean;
+          importedCount?: number;
+          rechazados?: Array<{ archivo: string; motivo: string }>;
+          state?: FiscalDatabaseState;
+        };
+        if (!data.ok) return { ok: false, error: `No fue posible guardar los comprobantes en el servidor.${avance}` };
+        importedCount += data.importedCount ?? 0;
+        rechazados.push(...(data.rechazados ?? []));
+        state = data.state ?? state;
+      } catch {
+        return { ok: false, error: `Se perdió la conexión con el servidor.${avance}` };
       }
-      const data = (await res.json()) as {
-        ok: boolean;
-        importedCount?: number;
-        rechazados?: Array<{ archivo: string; motivo: string }>;
-        state?: FiscalDatabaseState;
-      };
-      return data;
-    } catch {
-      return { ok: false };
     }
+    return { ok: true, importedCount, rechazados, state };
   }
 
   async clearEmpresaCfdisOnBackend(empresaId: string, actor?: BackendActorHeaders) {
@@ -628,6 +678,13 @@ class HybridBackendFiscalRepository implements FiscalDataRepository {
           ok: false,
           error:
             'Archivo rechazado por seguridad: el contenido binario no corresponde a un PDF real (%PDF-).',
+        };
+      }
+
+      if (bytes.length > 3 * 1024 * 1024) {
+        return {
+          ok: false,
+          error: 'El PDF pesa más de 3 MB. Redúcelo (por ejemplo, guárdalo de nuevo como PDF optimizado) y vuelve a subirlo.',
         };
       }
 
