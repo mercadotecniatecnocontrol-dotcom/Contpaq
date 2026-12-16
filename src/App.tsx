@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { FiscalProvider, useFiscal } from './context/FiscalContext';
 import { LoginPage } from './pages/LoginPage';
+import { CambiarPasswordObligatorio } from './pages/CambiarPasswordObligatorio';
 
 // El portal completo se carga de forma diferida y protegida únicamente después de iniciar sesión
 const AuthenticatedShell = React.lazy(() => import('./AuthenticatedShell'));
@@ -24,6 +25,10 @@ const FiscalShell: React.FC = () => {
 
   if (!authUser) {
     return <LoginPage />;
+  }
+
+  if (authUser.debeCambiarPassword) {
+    return <CambiarPasswordObligatorio />;
   }
 
   if (dataLoading) {
