@@ -1190,7 +1190,7 @@ export const IsrPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={motivo.trim().length < 4}
-                    className="rounded-xl bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700 disabled:opacity-40 cursor-pointer"
+                    className="btn btn-danger"
                   >
                     Guardar exclusión
                   </button>
