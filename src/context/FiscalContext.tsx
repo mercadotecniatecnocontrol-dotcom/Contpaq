@@ -64,6 +64,7 @@ const VALID_ROUTES: FiscalRoute[] = [
   'vinculaciones',
   'consumo',
   'asistente',
+  'control_pagos',
 ];
 
 export interface RouteFilterPreset {
@@ -180,7 +181,7 @@ export function canAccessRoute(rol: RolEmpresa, route: FiscalRoute): boolean {
   }
   if (rol === 'pagos') {
     // Pagos: emitidos y recibidos, sin impuestos ni administración sensible
-    return ['empresas', 'emitidos', 'recibidos', 'sincronizacion', 'asistente'].includes(route);
+    return ['empresas', 'emitidos', 'recibidos', 'sincronizacion', 'asistente', 'control_pagos'].includes(route);
   }
   return false;
 }
@@ -267,6 +268,8 @@ interface FiscalContextValue {
   assignPolizaAspel: (uuid: string, poliza: string, cuenta: string) => void;
   downloadMissingFromSat: (uuids: string[]) => void;
   verificarEstatusSat: () => Promise<void>;
+  /** Control de pagos por factura (plan, pagos, comprobantes). Devuelve error si el servidor lo rechaza. */
+  controlPago: (payload: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   actualizarLista69b: (archivo?: File | null) => Promise<void>;
   verificacionSatEnCurso: boolean;
   incrementAiQueries: () => void;
@@ -935,6 +938,34 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!res.ok || !data?.ok) return { ok: false, error: (data?.error as string) || `Error ${res.status}` };
         if (data.state) setDb(data.state as FiscalDatabaseState);
         return { ok: true, passwordTemporal: data.passwordTemporal as string | undefined };
+      } catch {
+        return { ok: false, error: 'No fue posible conectar con el servidor.' };
+      }
+    },
+    [activeEmpresa.id],
+  );
+
+  const controlPago = useCallback(
+    async (payload: Record<string, unknown>) => {
+      try {
+        const { body, headers } = await cuerpoJson({ empresaId: activeEmpresa.id, ...payload });
+        const res = await fetch('/api/control-pagos', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'x-fiscal-empresa': activeEmpresa.id, ...headers },
+          body,
+        });
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!res.ok || !data?.ok) {
+          return {
+            ok: false,
+            error:
+              (data?.error as string) ||
+              (res.status === 413 ? 'Los archivos pesan demasiado: súbelos en varios envíos.' : `Error ${res.status}`),
+          };
+        }
+        if (data.state) setDb(data.state as FiscalDatabaseState);
+        return { ok: true };
       } catch {
         return { ok: false, error: 'No fue posible conectar con el servidor.' };
       }
@@ -1737,6 +1768,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         assignPolizaAspel,
         downloadMissingFromSat,
         verificarEstatusSat,
+        controlPago,
         actualizarLista69b,
         verificacionSatEnCurso,
         incrementAiQueries,
