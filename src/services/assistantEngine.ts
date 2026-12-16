@@ -38,6 +38,15 @@ import {
   type AnalyzedDocument,
 } from './documentAnalyzer';
 import { parseCfdiXml } from '../utils/xmlParser';
+import {
+  combinarConAnterior,
+  detectarVariacion,
+  ejecutarConsulta,
+  explicarVariacion,
+  leerConsulta,
+  type ConsultaSpec,
+  type RespuestaConsulta,
+} from './assistantQueryEngine';
 import { detectSecurityThreat } from '../utils/security';
 import {
   buildPageExplanationMessage,
@@ -110,7 +119,41 @@ export interface AssistantSessionMemory {
   lastPeriodo?: string;
   lastYear?: string;
   lastTopic?: string;
+  /** Última consulta estructurada (para seguimientos: "¿y en USD?", "ahora los clientes") */
+  lastConsulta?: ConsultaSpec;
+  /** Última pregunta atendida por tema (para "¿y el mes pasado?") */
+  lastPrompt?: string;
+  lastKind?: 'consulta' | 'tema';
 }
+
+// Preguntas de ejemplo por tema para "¿Quisiste decir…?"
+const EJEMPLO_POR_TEMA: Partial<Record<string, string>> = {
+  iva: 'Resumen de IVA del mes pasado',
+  isr: '¿Cuánto ISR provisional corresponde este mes?',
+  impuestos_conjuntos: 'Resumen de impuestos del mes',
+  ppd_pendientes: 'Facturas PPD pendientes de cobro',
+  ppd_rep_workflow: '¿Cómo concilio un complemento de pago?',
+  cancelaciones: 'CFDI cancelados este mes',
+  efos_69b: '¿Tengo proveedores en la lista 69-B?',
+  top_clientes: 'Top 5 clientes del año',
+  top_proveedores: 'Top 5 proveedores del año',
+  factura_mayor: '¿Cuál es la factura más grande del mes?',
+  usd_moneda: 'Facturas en dólares del año',
+  efectivo_bancarizado: 'Gastos pagados en efectivo',
+  nomina: 'Resumen de nómina del mes',
+  non_deductible: '¿Qué facturas no son deducibles?',
+  resumen_ejecutivo: 'Resumen ejecutivo del mes',
+  dashboard: 'Resumen del mes',
+  compare_months: 'Compara este mes contra el mes anterior',
+  urgent_priorities: '¿Qué asuntos fiscales requieren atención urgente?',
+  visor_sat: '¿Cuadran mis CFDI contra el SAT?',
+  aspel_sae: '¿Qué facturas faltan de póliza en Aspel?',
+  efirma: '¿Cuándo vence mi e.firma?',
+  sincronizacion_zip: '¿Cómo cargo mis XML?',
+  documentos_fiscales: '¿Cómo subo la opinión de cumplimiento?',
+  indicadores: '¿Qué indicadores de riesgo tengo?',
+  usuarios_roles: '¿Cómo agrego un usuario?',
+};
 
 export const SUGERENCIAS_ASISTENTE = [
   'Resumen de IVA del mes pasado',
@@ -579,6 +622,8 @@ export function runAssistantQuery(
     newlyAttachedDocs?: AnalyzedDocument[];
     memory?: AssistantSessionMemory;
     userRole?: RolEmpresa;
+    /** Uso interno: pregunta reconstruida a partir de un seguimiento */
+    promptOriginal?: string;
   },
 ): { message: AssistantMessage; nextMemory: AssistantSessionMemory } {
   const now = new Date().toISOString();
@@ -682,6 +727,7 @@ export function runAssistantQuery(
     nextMemory: {
       ...memory,
       ...(explicitMonth ? { lastPeriodo: periodo, lastYear: year } : {}),
+      ...(partial.offTopic ? {} : { lastPrompt: options?.promptOriginal || prompt, lastKind: 'tema' as const }),
       ...memPatch,
     },
   };
@@ -928,6 +974,122 @@ export function runAssistantQuery(
         'Explícame el IVA del mes pasado',
       ],
     });
+  }
+
+  // =========================================================================
+  // 1.5. CONSULTAS ESTRUCTURADAS, SEGUIMIENTOS Y VARIACIONES
+  //      ("top 5 proveedores de octubre en USD", "¿cuánto le debemos a Dover?",
+  //       "¿y el mes pasado?", "¿por qué subió el IVA?")
+  // =========================================================================
+  const mencionaUuid = /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}/i.test(prompt) || /\bfolio\b/.test(qNorm);
+  if (!mencionaUuid && !hasAnyAttachment) {
+    const desdeConsulta = (r: RespuestaConsulta, memPatch: Partial<AssistantSessionMemory>) =>
+      makeReply(
+        {
+          vistaConsultada: r.vistaConsultada,
+          text: r.text,
+          table: r.table,
+          chart: r.chart ? { ...r.chart, isCurrency: true } : undefined,
+          actions: r.actions,
+          fuente: r.fuente,
+          followUps: r.followUps,
+        },
+        memPatch,
+      );
+
+    // a) ¿Por qué subió / bajó…?
+    const variacion = detectarVariacion(prompt);
+    if (variacion) {
+      if (variacion === 'iva' && bloqueados.includes('iva')) {
+        return makeReply({
+          offTopic: true,
+          vistaConsultada: 'Permisos por rol',
+          text: `Su perfil (**${etiquetaRol(rol)}**) no tiene acceso a esta información${saludoNombre}.`,
+        });
+      }
+      return desdeConsulta(explicarVariacion(variacion, periodo, state, empresa, ocultarMontos), {
+        lastPeriodo: periodo,
+        lastYear: periodo.slice(0, 4),
+        lastKind: 'tema',
+        lastPrompt: prompt,
+      });
+    }
+
+    // b) Consulta estructurada (nueva o seguimiento de la anterior)
+    const lectura = leerConsulta(prompt, intent, state, empresa, new Date(), Number(year));
+    const anterior = memory.lastKind === 'consulta' ? memory.lastConsulta : undefined;
+    let spec: ConsultaSpec | undefined;
+    if (lectura.ambiguas && !lectura.spec.contraparte && (lectura.pistas >= 2 || intent.topicScore < 4.5)) {
+      return makeReply({
+        vistaConsultada: 'Asistente Tecno · Aclaración',
+        text: `Encontré varias empresas que coinciden con lo que escribió${saludoNombre}. ¿A cuál se refiere?`,
+        table: { headers: ['Nombre', 'RFC'], rows: lectura.ambiguas.map((a) => [a.nombre, a.rfc]) },
+        followUps: lectura.ambiguas.slice(0, 4).map((a) => `Facturas de ${a.rfc}`),
+      });
+    }
+    const temaDeConsulta = ['unknown', 'usd_moneda', 'top_clientes', 'top_proveedores', 'ppd_pendientes', 'efectivo_bancarizado', 'factura_mayor', 'cancelaciones', 'emitidos', 'recibidos', 'dashboard'].includes(intent.primaryTopic);
+    if (anterior && lectura.esSeguimiento && (lectura.pistas > 0 || lectura.spec.desde) && (temaDeConsulta || intent.topicScore < 6)) {
+      spec = combinarConAnterior(anterior, lectura.spec, prompt);
+    } else if (
+      lectura.spec.contraparte ||
+      lectura.spec.dominio === 'pagos' ||
+      (lectura.pistas >= 3 &&
+        // Preguntas que ya tienen su propia respuesta especializada se quedan allí si no traen filtros extra
+        !(
+          ['ppd_pendientes', 'efectivo_bancarizado', 'cancelaciones', 'nomina', 'non_deductible'].includes(intent.primaryTopic) &&
+          !lectura.spec.top &&
+          lectura.spec.montoMin === undefined &&
+          lectura.spec.montoMax === undefined &&
+          !lectura.spec.antiguedadMin &&
+          !lectura.spec.moneda
+        ))
+    ) {
+      spec = lectura.spec;
+      // Rankings sin periodo: se toma el año en curso de los datos
+      if (!spec.desde && !spec.saldo && spec.dominio === 'cfdi' && (spec.top || spec.agrupar) && !spec.contraparte) {
+        spec = { ...spec, desde: `${year}-01-01`, hasta: `${year}-12-31`, rangoLabel: `todo ${year}` };
+      }
+    }
+    // "ventas de octubre", "compras del trimestre": se responde con el detalle por cliente/proveedor
+    if (
+      !spec &&
+      lectura.spec.direccion &&
+      lectura.spec.desde &&
+      /\b(ventas|vendimos|facturamos|facturacion|compras|compramos)\b/.test(qNorm) &&
+      !/\b(iva|isr|impuestos?|utilidad|margen)\b/.test(qNorm) &&
+      ['iva', 'isr', 'impuestos_conjuntos', 'unknown'].includes(intent.primaryTopic)
+    ) {
+      spec = { ...lectura.spec, agrupar: 'contraparte', top: 10 };
+    }
+    if (spec) {
+      return desdeConsulta(ejecutarConsulta(spec, state, empresa, ocultarMontos), {
+        lastConsulta: spec,
+        lastKind: 'consulta',
+      });
+    }
+
+    // c) Seguimiento de una pregunta por tema: "¿y el mes pasado?", "¿y en septiembre?"
+    if (
+      !options?.promptOriginal &&
+      memory.lastKind === 'tema' &&
+      memory.lastPrompt &&
+      lectura.esSeguimiento &&
+      intent.topicScore < 4.5 &&
+      (explicitMonth || intent.year)
+    ) {
+      const base = basicNormalize(memory.lastPrompt)
+        .replace(/\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/g, ' ')
+        .replace(/\b(mes pasado|mes anterior|este mes|mes actual|del|de|en)\b/g, ' ')
+        .replace(/\b20\d{2}\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const extra = basicNormalize(prompt).replace(/^(y|e|ahora|pero|tambien|ok y)\s+/, '');
+      return runAssistantQuery(`${base} ${extra}`, state, empresa, ocultarMontos, {
+        ...options,
+        memory: { ...memory, lastPeriodo: undefined },
+        promptOriginal: `${base} ${extra}`,
+      });
+    }
   }
 
   // =========================================================================
@@ -1873,6 +2035,21 @@ export function runAssistantQuery(
   // =========================================================================
   // 7. CLARIFICACIÓN FORMAL SI QUEDA AMBIGUO
   // =========================================================================
+  const sugeridas = intent.candidatos
+    .map((t) => EJEMPLO_POR_TEMA[t])
+    .filter((x): x is string => Boolean(x))
+    .filter((x, i, a) => a.indexOf(x) === i)
+    .slice(0, 3);
+  if (sugeridas.length > 0) {
+    return makeReply(
+      {
+        vistaConsultada: 'Asistente Tecno · ¿Quisiste decir…?',
+        text: `No estoy seguro de haber entendido${saludoNombre}. ¿Quiso decir alguna de estas?\n\n${sugeridas.map((x) => `• ${x}`).join('\n')}\n\nTambién puede preguntar combinando datos, por ejemplo: *"top 5 proveedores de octubre en dólares"* o *"facturas PPD de un cliente con más de 60 días"*.`,
+        followUps: sugeridas,
+      },
+      { lastKind: undefined },
+    );
+  }
   return makeReply({
     vistaConsultada: 'Asistente Tecno · Clarificación',
     text: `Disculpe${saludoNombre}, no logré determinar con certeza qué información específica de **${empresa.razon_social}** requiere consultar. Con todo gusto le apoyo si me indica si busca:\n\n• Una **cifra o análisis en vivo** (IVA, ISR, cartera PPD, clientes o proveedores).\n• La **ruta o guía paso a paso** para realizar una tarea dentro de los 17 apartados del portal.\n• La revisión de una **factura específica** por folio (ej. \`FAC-1202\`), UUID o RFC.`,
