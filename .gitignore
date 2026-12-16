@@ -12,3 +12,4 @@ tsconfig.tsbuildinfo
 .env.*
 *.local
 tests/.dist
+.vercel
