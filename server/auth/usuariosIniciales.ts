@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { DATA_DIR, IS_SERVERLESS } from '../runtime';
 import path from 'node:path';
 import type { FiscalDatabaseState, RolEmpresa, UsuarioEmpresa } from '../../src/types/fiscal';
 import { upsertCuentaUsuario } from './authService';
@@ -91,8 +92,10 @@ export function aplicarUsuariosIniciales(state: FiscalDatabaseState): {
     cambios = true;
   }
 
-  if (temporales.length > 0) {
-    const archivo = path.resolve(process.cwd(), 'server', 'data', 'CONTRASENAS_TEMPORALES.txt');
+  // En Vercel no hay disco permanente ni terminal: las contraseñas se generan desde
+  // Usuarios › Restablecer contraseña (las ve en pantalla un Propietario).
+  if (temporales.length > 0 && !IS_SERVERLESS) {
+    const archivo = path.join(DATA_DIR, 'CONTRASENAS_TEMPORALES.txt');
     const lineas = [
       `# ${new Date().toISOString()} — Entregar en persona y BORRAR este archivo después.`,
       ...temporales.map((t) => `${t.correo}\t${t.password}`),
