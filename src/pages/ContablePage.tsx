@@ -58,7 +58,7 @@ export const ContablePage: React.FC = () => {
             <button
               type="button"
               onClick={handleExport}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary inline-flex items-center gap-1.5"
             >
               <Download className="h-3.5 w-3.5" />
               Exportar Excel
@@ -67,7 +67,7 @@ export const ContablePage: React.FC = () => {
               <button
                 type="button"
                 onClick={syncAspelNow}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+                className="btn btn-primary inline-flex items-center gap-1.5"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Sincronizar con Aspel SAE
@@ -110,7 +110,7 @@ export const ContablePage: React.FC = () => {
                   toggleAspelConnection();
                   showToast('Conexión con Aspel SAE restablecida');
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                className="btn btn-danger inline-flex shrink-0 items-center gap-1.5"
               >
                 <RotateCw className="h-3.5 w-3.5" />
                 Reintentar
