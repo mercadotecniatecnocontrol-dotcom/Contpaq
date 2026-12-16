@@ -22,6 +22,7 @@ import {
   type BackendHealthStatus,
   type SatSoapPreviewResponse,
   createEmptyFiscalState,
+  cuerpoJson,
   fiscalRepository,
   purgeLegacyClientStorage,
 } from '../services/fiscalRepository';
@@ -1344,11 +1345,12 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const postSatPublico = useCallback(
     async (ruta: string, payload: Record<string, unknown>) => {
+      const { body, headers } = await cuerpoJson({ empresaId: activeEmpresa.id, ...payload });
       const res = await fetch(`/api/sat/${ruta}`, {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'x-fiscal-empresa': activeEmpresa.id },
-        body: JSON.stringify({ empresaId: activeEmpresa.id, ...payload }),
+        headers: { 'Content-Type': 'application/json', 'x-fiscal-empresa': activeEmpresa.id, ...headers },
+        body,
       });
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       if (!res.ok || !data?.ok) throw new Error((data?.error as string) || `Error ${res.status}`);
