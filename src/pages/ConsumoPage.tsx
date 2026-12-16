@@ -115,7 +115,7 @@ export const ConsumoPage: React.FC = () => {
               <span className="text-xs font-semibold text-slate-500">
                 CFDI ejercicio {currentYear}
               </span>
-              <Database className="h-4 w-4 text-indigo-600" />
+              <Database className="h-4 w-4 text-blue-600" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900">
               <AnimatedNumber value={cfdiEjercicioActual} />
@@ -130,7 +130,7 @@ export const ConsumoPage: React.FC = () => {
               <span className="text-xs font-semibold text-slate-500">
                 Consultas al Asistente (mes)
               </span>
-              <Sparkles className="h-4 w-4 text-sky-600" />
+              <Sparkles className="h-4 w-4 text-blue-500" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900">
               <AnimatedNumber value={consultasIaMes} />
