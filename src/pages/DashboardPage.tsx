@@ -234,7 +234,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('empresas')}
-              className="btn-tactile inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0e4b85] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0b3c6c] cursor-pointer"
+              className="btn btn-primary btn-sm shrink-0"
             >
               Registrar empresa
               <ArrowRight className="h-3.5 w-3.5" />
@@ -369,11 +369,11 @@ export const DashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('iva', { periodo: selectedMes })}
-            className="card-interactive group rounded-2xl border border-slate-200 bg-white p-5 text-left hover:border-indigo-400 cursor-pointer"
+            className="card-interactive group rounded-2xl border border-slate-200 bg-white p-5 text-left hover:border-blue-400 cursor-pointer"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-500">IVA en flujo ({mesLabel})</span>
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 transition-transform duration-300 group-hover:scale-110 group-hover:bg-indigo-600 group-hover:text-white">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 transition-transform duration-300 group-hover:scale-110 group-hover:bg-blue-600 group-hover:text-white">
                 <Percent className="h-4 w-4" />
               </span>
             </div>
