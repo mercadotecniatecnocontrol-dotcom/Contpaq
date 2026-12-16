@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import type { Cfdi, ControlPagoFactura, ParcialidadPlan } from '../types/fiscal';
 import { useFiscal } from '../context/FiscalContext';
-import { formatDateTime, formatMoney } from '../utils/format';
+import { formatDateTime, formatMoney, formatShortDate } from '../utils/format';
+import { StatusBadge } from '../components/shared/StatusBadge';
 import { exportToExcel } from '../utils/exportExcel';
 
 type Estatus = 'pagado' | 'parcial' | 'pendiente';
@@ -30,10 +31,10 @@ function estatusDe(total: number, pagado: number): Estatus {
   return 'parcial';
 }
 
-const ESTATUS_UI: Record<Estatus, { label: string; cls: string }> = {
-  pagado: { label: 'Pagado', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  parcial: { label: 'Parcial', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  pendiente: { label: 'Pendiente', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+const ESTATUS_UI: Record<Estatus, { label: string; variant: 'success' | 'warning' | 'danger' }> = {
+  pagado: { label: 'Pagado', variant: 'success' },
+  parcial: { label: 'Parcial', variant: 'warning' },
+  pendiente: { label: 'Pendiente', variant: 'danger' },
 };
 
 interface Fila {
@@ -188,7 +189,7 @@ export const ControlPagosPage: React.FC = () => {
         <button
           type="button"
           onClick={exportarPendientes}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          className="btn btn-secondary inline-flex items-center gap-1.5"
         >
           <Download className="h-3.5 w-3.5" />
           Exportar pendientes (Excel)
@@ -297,7 +298,7 @@ export const ControlPagosPage: React.FC = () => {
                     className="cursor-pointer hover:bg-slate-50/70"
                   >
                     <td className="px-4 py-3">
-                      <p className="font-semibold text-slate-900">{f.cfdi.fecha_fiscal}</p>
+                      <p className="font-semibold text-slate-900">{formatShortDate(f.cfdi.fecha_fiscal)}</p>
                       <p className="text-[11px] text-slate-500">
                         {f.cfdi.serie}
                         {f.cfdi.folio || '—'} · {f.cfdi.metodo_pago || '—'}
@@ -334,11 +335,9 @@ export const ControlPagosPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ESTATUS_UI[f.estatus].cls}`}
-                      >
+                      <StatusBadge variant={ESTATUS_UI[f.estatus].variant} dot>
                         {ESTATUS_UI[f.estatus].label}
-                      </span>
+                      </StatusBadge>
                     </td>
                   </tr>
                 );
@@ -529,7 +528,7 @@ const DetallePagos: React.FC<DetalleProps> = ({ fila, contraparteNombre, puedeEd
             <h2 className="truncate text-base font-bold text-slate-900">{contraparteNombre}</h2>
             <p className="text-[11px] text-slate-500">
               {cfdi.serie}
-              {cfdi.folio || 's/folio'} · {cfdi.fecha_fiscal} · {cfdi.uuid}
+              {cfdi.folio || 's/folio'} · {formatShortDate(cfdi.fecha_fiscal)} · {cfdi.uuid}
             </p>
           </div>
           <button
@@ -678,7 +677,7 @@ const DetallePagos: React.FC<DetalleProps> = ({ fila, contraparteNombre, puedeEd
                     type="button"
                     disabled={guardando || (planEdit.length > 0 && Math.abs(sumaPlan - total) > TOLERANCIA)}
                     onClick={guardarPlan}
-                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                    className="btn btn-primary btn-sm"
                   >
                     {planEdit.length === 0 ? 'Quitar plan' : 'Guardar plan'}
                   </button>
@@ -701,7 +700,7 @@ const DetallePagos: React.FC<DetalleProps> = ({ fila, contraparteNombre, puedeEd
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold text-slate-900">
-                          {m(p.monto)} · {p.fecha}
+                          {m(p.monto)} · {formatShortDate(p.fecha)}
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {[p.referencia && `Ref. ${p.referencia}`, p.cuenta, `Registró ${p.registrado_por}`]
@@ -821,7 +820,7 @@ const DetallePagos: React.FC<DetalleProps> = ({ fila, contraparteNombre, puedeEd
                     type="button"
                     disabled={guardando || !(Number(pago.monto) > 0) || pesoArchivos > MAX_ARCHIVOS_BYTES}
                     onClick={registrarPago}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                    className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     {guardando ? 'Guardando…' : 'Registrar pago'}
