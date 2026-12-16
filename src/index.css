@@ -227,17 +227,32 @@
 }
 
 /* Clases utilitarias de animación */
+/* "backwards" (no "both"): al terminar la animación no queda ningún transform aplicado.
+   Un transform residual convertía este contenedor en referencia de los modales "fixed"
+   y los dejaba cortados/desplazados dentro del área de contenido. */
 .animate-page-enter {
-  animation: pageEnter 0.42s var(--ease-spring) both;
+  animation: pageEnter 0.42s var(--ease-spring) backwards;
 }
 
 .animate-fade-up {
-  animation: fadeUp 0.46s var(--ease-spring) both;
+  animation: fadeUp 0.46s var(--ease-spring) backwards;
   animation-delay: var(--delay, 0ms);
 }
 
 .animate-modal-backdrop {
   animation: fadeIn 0.22s ease-out both;
+}
+
+/* Modales centrados: si el contenido es más alto que la pantalla, se puede desplazar
+   en vez de quedar cortado arriba (antes no se veía el encabezado del modal). */
+.animate-modal-backdrop.items-center {
+  align-items: flex-start;
+  overflow-y: auto;
+}
+.animate-modal-backdrop.items-center > * {
+  margin-top: auto;
+  margin-bottom: auto;
+  flex-shrink: 0;
 }
 
 .animate-modal-pop {
