@@ -7,7 +7,7 @@ import { safeJsonParse } from '../../src/utils/security';
 import { queueSecurityPush, type SecurityKey } from '../storage/supabaseSync';
 import { resetSecurityCaches } from '../storage/fileDatabase';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+import { DATA_DIR } from '../runtime';
 const AUTH_USERS_PATH = path.join(DATA_DIR, 'auth_users.json');
 const SESSIONS_PATH = path.join(DATA_DIR, 'sessions.json');
 const LOCKOUTS_PATH = path.join(DATA_DIR, 'lockouts.json');
