@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { queueSecurityPush } from '../storage/supabaseSync';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+import { DATA_DIR, IS_SERVERLESS } from '../runtime';
 const VAULT_FILE_PATH = path.join(DATA_DIR, 'vault.enc.json');
 
 const EXTERNAL_KEY_DIR = process.env.LOCALAPPDATA
@@ -64,6 +64,12 @@ function getOrCreateMasterSecret(): Buffer {
   const envKey = process.env.TECNOCONTROL_VAULT_MASTER_KEY;
   if (envKey && envKey.length >= 32) {
     return crypto.createHash('sha256').update(envKey).digest();
+  }
+  if (IS_SERVERLESS) {
+    // En Vercel /tmp se borra: una llave generada ahí se perdería y la e.firma quedaría ilegible.
+    throw new Error(
+      'Falta la variable TECNOCONTROL_VAULT_MASTER_KEY en Vercel (mínimo 32 caracteres). Sin ella no se puede guardar ni abrir la e.firma.',
+    );
   }
   // Sin fallback silencioso a os.tmpdir() para evitar pérdida irreversible de llaves tras reinicio
   return readOrCreateKeyAt(EXTERNAL_KEY_DIR);
@@ -442,7 +448,12 @@ export function inspectAndValidateEfirma(params: {
   // 7. Cifrar SOLO .cer y .key con AES-256-GCM + PBKDF2-SHA512 usando la llave maestra externa.
   //    La contraseña de la e.firma NO se guarda: se pide cada vez que se usa. Así, aunque alguien
   //    obtenga la PC, la base y la llave maestra, no puede firmar nada ante el SAT sin esa contraseña.
-  const masterSecret = getOrCreateMasterSecret();
+  let masterSecret: Buffer;
+  try {
+    masterSecret = getOrCreateMasterSecret();
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
   const salt = crypto.randomBytes(16);
   const derivedKey = crypto.pbkdf2Sync(masterSecret, salt, 100_000, 32, 'sha512');
   const iv = crypto.randomBytes(12);
