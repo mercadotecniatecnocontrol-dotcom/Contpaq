@@ -5,8 +5,8 @@ import type { FiscalDatabaseState } from '../../src/types/fiscal';
 import { createInitialSeed } from '../../src/data/mockSeed';
 import { safeJsonParse, stripSensitiveSecrets } from '../../src/utils/security';
 import { queueStatePush, registerHydrateHooks } from './supabaseSync';
+import { DATA_DIR } from '../runtime';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
 const DB_FILE_PATH = path.join(DATA_DIR, 'fiscal_db.json');
 const HEDMA_ID = 'emp-hedma';
 
