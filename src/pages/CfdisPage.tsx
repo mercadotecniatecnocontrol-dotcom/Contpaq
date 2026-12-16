@@ -1086,7 +1086,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
           <button
             type="button"
             onClick={handleResetAllFilters}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="btn btn-secondary inline-flex items-center gap-1.5"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reiniciar filtros
@@ -1101,7 +1101,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
               )
             }
             disabled={targetExportList.length === 0}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            className="btn btn-secondary inline-flex items-center gap-1.5"
           >
             <FileArchive className="h-3.5 w-3.5" />
             Descargar ZIP ({targetExportList.length})
@@ -1413,7 +1413,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
               type="button"
               onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
               title="Ordenar por fecha"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
               <ArrowDownUp className="h-3.5 w-3.5" />
               {sortDir === 'desc' ? 'Recientes' : 'Antiguos'}
@@ -1707,7 +1707,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                className="btn btn-secondary btn-icon"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -1718,7 +1718,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                className="btn btn-secondary btn-icon"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1864,7 +1864,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                   setAppliedRules([]);
                   setAdvModalOpen(false);
                 }}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className="btn btn-secondary"
               >
                 Limpiar filtros
               </button>
@@ -1872,7 +1872,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                 <button
                   type="button"
                   onClick={() => setAdvModalOpen(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="btn btn-secondary"
                 >
                   Cancelar
                 </button>
@@ -1882,7 +1882,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                     setAppliedRules(draftRules.filter((r) => r.value.trim() !== ''));
                     setAdvModalOpen(false);
                   }}
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                  className="btn btn-primary"
                 >
                   Aplicar filtros
                 </button>
@@ -1973,7 +1973,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
                         setTaxEffectCfdi(null);
                         navigate('isr', { periodo: p });
                       }}
-                      className="rounded-xl bg-blue-600 px-3.5 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      className="btn btn-primary"
                     >
                       Ver en Cédula ISR
                     </button>
