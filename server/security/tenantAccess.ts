@@ -141,7 +141,7 @@ export function filterStateForUser(
         allowedIds.has(u.empresa_id) &&
         (userAdminIds.has(u.empresa_id) || u.correo.trim().toLowerCase() === emailNorm),
     ),
-    efirmas: state.efirmas.filter((ef) => ownerIds.has(ef.empresa_id)),
+    efirmas: state.efirmas.filter((ef) => userAdminIds.has(ef.empresa_id)),
     descargas: state.descargas.filter((d) => allowedIds.has(d.empresa_id)),
     cfdis,
     relaciones: state.relaciones.filter((r) => allowedIds.has(r.empresa_id)),
@@ -160,6 +160,7 @@ export function filterStateForUser(
     aspel_configs: state.aspel_configs.filter((a) => nonPagosIds.has(a.empresa_id)),
     consumos: state.consumos.filter((c) => nonPagosIds.has(c.empresa_id)),
     lista_efos: state.lista_efos,
+    control_pagos: (state.control_pagos || []).filter((cp) => allowedIds.has(cp.empresa_id)),
     fecha_corte_sat: state.fecha_corte_sat,
   };
 }
@@ -458,6 +459,8 @@ export function mergeScopedStateUpdate(
     ),
     consumos: mergeByEmpresa(currentState.consumos, incoming.consumos, effectiveWritableIds),
     lista_efos: currentState.lista_efos,
+    // Solo se modifica por POST /api/control-pagos (con identidad y historial del servidor)
+    control_pagos: currentState.control_pagos || [],
     fecha_corte_sat: currentState.fecha_corte_sat,
   };
 
