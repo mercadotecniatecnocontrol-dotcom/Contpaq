@@ -439,7 +439,9 @@ export function inspectAndValidateEfirma(params: {
     };
   }
 
-  // 7. Cifrar (.cer, .key y password) con AES-256-GCM + PBKDF2-SHA512 usando la llave maestra externa
+  // 7. Cifrar SOLO .cer y .key con AES-256-GCM + PBKDF2-SHA512 usando la llave maestra externa.
+  //    La contraseña de la e.firma NO se guarda: se pide cada vez que se usa. Así, aunque alguien
+  //    obtenga la PC, la base y la llave maestra, no puede firmar nada ante el SAT sin esa contraseña.
   const masterSecret = getOrCreateMasterSecret();
   const salt = crypto.randomBytes(16);
   const derivedKey = crypto.pbkdf2Sync(masterSecret, salt, 100_000, 32, 'sha512');
@@ -449,7 +451,6 @@ export function inspectAndValidateEfirma(params: {
   const secretPayload = JSON.stringify({
     cerBase64: cerBuffer.toString('base64'),
     keyBase64: keyBuffer.toString('base64'),
-    password,
     storedAt: new Date().toISOString(),
   });
 
@@ -497,15 +498,20 @@ export function inspectAndValidateEfirma(params: {
 }
 
 /**
- * Uso exclusivo del Worker Backend SAT: descifra en memoria la e.firma para firmar
- * solicitudes SOAP del SAT sin exponerla jamás fuera del servidor.
+ * Uso exclusivo del servidor: descifra en memoria la e.firma para firmar solicitudes al SAT.
+ * Requiere la contraseña de la e.firma, que el usuario escribe en cada uso (no se guarda).
+ * Si se indica contraseña, se valida abriendo la llave privada; si no coincide devuelve null.
  */
-export function decryptEfirmaForServerWorker(empresaId: string): {
+export function decryptEfirmaForServerWorker(
+  empresaId: string,
+  passwordEnUso?: string,
+): {
   rfc: string;
   numeroSerie: string;
   cerBase64: string;
   keyBase64: string;
   password: string;
+  privateKey?: KeyObject;
 } | null {
   const store = loadVaultStore();
   const rec = store[empresaId];
@@ -528,19 +534,67 @@ export function decryptEfirmaForServerWorker(empresaId: string): {
     const parsed = JSON.parse(decrypted) as {
       cerBase64: string;
       keyBase64: string;
-      password: string;
+      password?: string; // solo registros antiguos (antes de dic-2026)
     };
+
+    const password = passwordEnUso ?? '';
+    let privateKey: KeyObject | undefined;
+    if (password) {
+      const opened = openEncryptedPrivateKey(Buffer.from(parsed.keyBase64, 'base64'), password);
+      if (!opened.ok) return null;
+      privateKey = opened.privateKey;
+    }
 
     return {
       rfc: rec.rfc,
       numeroSerie: rec.numeroSerie,
       cerBase64: parsed.cerBase64,
       keyBase64: parsed.keyBase64,
-      password: parsed.password,
+      password,
+      privateKey,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Migración: los registros creados antes de dic-2026 guardaban también la contraseña.
+ * Se vuelven a cifrar sin ella. Se ejecuta al arrancar el servidor.
+ */
+export function purgarPasswordsGuardadas(): number {
+  const store = loadVaultStore();
+  let migrados = 0;
+  for (const [empresaId, rec] of Object.entries(store)) {
+    try {
+      const masterSecret = getOrCreateMasterSecret();
+      const derivedKey = crypto.pbkdf2Sync(masterSecret, Buffer.from(rec.saltHex, 'hex'), 100_000, 32, 'sha512');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', derivedKey, Buffer.from(rec.ivHex, 'hex'));
+      decipher.setAuthTag(Buffer.from(rec.authTagHex, 'hex'));
+      const parsed = JSON.parse(
+        Buffer.concat([decipher.update(Buffer.from(rec.cipherTextHex, 'hex')), decipher.final()]).toString('utf-8'),
+      ) as Record<string, unknown>;
+      if (!('password' in parsed)) continue;
+      delete parsed.password;
+      const salt = crypto.randomBytes(16);
+      const key2 = crypto.pbkdf2Sync(masterSecret, salt, 100_000, 32, 'sha512');
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key2, iv);
+      const enc = Buffer.concat([cipher.update(JSON.stringify(parsed), 'utf-8'), cipher.final()]);
+      store[empresaId] = {
+        ...rec,
+        saltHex: salt.toString('hex'),
+        ivHex: iv.toString('hex'),
+        authTagHex: cipher.getAuthTag().toString('hex'),
+        cipherTextHex: enc.toString('hex'),
+      };
+      migrados++;
+    } catch {
+      // registro ilegible con la llave actual: se deja intacto
+    }
+  }
+  if (migrados > 0) saveVaultStore(store);
+  return migrados;
 }
 
 export function getPublicVaultStatus(empresaId: string) {
