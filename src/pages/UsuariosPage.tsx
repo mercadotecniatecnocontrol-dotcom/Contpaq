@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Download, Mail, Trash2, UserPlus, X } from 'lucide-react';
+import { CheckCircle2, Copy, Download, KeyRound, Mail, Trash2, UserPlus, X } from 'lucide-react';
 import type { RolEmpresa } from '../types/fiscal';
 import { useFiscal } from '../context/FiscalContext';
 import { RoleGuard } from '../components/shared/RoleGuard';
@@ -12,11 +12,14 @@ export const UsuariosPage: React.FC = () => {
     db,
     activeEmpresa,
     currentUser,
-    inviteUsuario,
-    changeUsuarioRol,
     acceptInvitation,
-    removeUsuario,
+    guardarCuentaUsuario,
+    restablecerPasswordDe,
+    darDeBajaUsuario,
+    showToast,
   } = useFiscal();
+  const [credencial, setCredencial] = useState<{ correo: string; password: string } | null>(null);
+  const [guardando, setGuardando] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [nombre, setNombre] = useState('');
@@ -29,9 +32,28 @@ export const UsuariosPage: React.FC = () => {
     .filter((b) => b.empresa_id === activeEmpresa.id)
     .slice(0, 12);
 
-  const canManage = currentUser.rol === 'propietario' || currentUser.rol === 'contador';
+  // Solo un Propietario puede dar de alta, cambiar roles o quitar accesos (el servidor también lo exige)
+  const canManage = currentUser.rol === 'propietario';
 
-  const handleInvite = (e: React.FormEvent) => {
+  const cambiarRol = async (u: { nombre: string; correo: string }, nuevoRol: RolEmpresa) => {
+    const r = await guardarCuentaUsuario({ nombre: u.nombre, correo: u.correo, rol: nuevoRol });
+    showToast(r.ok ? `Rol de ${u.correo} actualizado. Aplica la próxima vez que entre.` : r.error || 'No se pudo cambiar el rol');
+  };
+
+  const restablecer = async (correoUsuario: string) => {
+    if (!window.confirm(`¿Generar una contraseña temporal nueva para ${correoUsuario}? Se cerrarán sus sesiones abiertas.`)) return;
+    const r = await restablecerPasswordDe(correoUsuario);
+    if (r.ok && r.passwordTemporal) setCredencial({ correo: correoUsuario, password: r.passwordTemporal });
+    else showToast(r.error || 'No se pudo restablecer la contraseña');
+  };
+
+  const quitarAcceso = async (correoUsuario: string) => {
+    if (!window.confirm(`¿Quitar el acceso de ${correoUsuario} a ${activeEmpresa.razon_social}?`)) return;
+    const r = await darDeBajaUsuario(correoUsuario);
+    showToast(r.ok ? `Acceso retirado a ${correoUsuario}` : r.error || 'No se pudo quitar el acceso');
+  };
+
+  const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!correo.includes('@')) {
       setError('Ingresa un correo corporativo válido del portal.');
@@ -41,7 +63,15 @@ export const UsuariosPage: React.FC = () => {
       setError('Ese usuario ya tiene acceso o una invitación pendiente en esta empresa.');
       return;
     }
-    inviteUsuario({ nombre: nombre.trim() || correo.split('@')[0], correo, rol });
+    setGuardando(true);
+    const r = await guardarCuentaUsuario({ nombre: nombre.trim() || correo.split('@')[0], correo: correo.trim(), rol });
+    setGuardando(false);
+    if (!r.ok) {
+      setError(r.error || 'No se pudo crear la cuenta.');
+      return;
+    }
+    if (r.passwordTemporal) setCredencial({ correo: correo.trim().toLowerCase(), password: r.passwordTemporal });
+    else showToast(`${correo.trim()} ya tenía cuenta: se le dio acceso a esta empresa.`);
     setNombre('');
     setCorreo('');
     setRol('contador');
@@ -93,7 +123,7 @@ export const UsuariosPage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
               >
                 <UserPlus className="h-4 w-4" />
-                Invitar usuario
+                Agregar usuario
               </button>
             )}
           </div>
@@ -125,8 +155,8 @@ export const UsuariosPage: React.FC = () => {
                         name={`rol-usuario-${u.id}`}
                         aria-label={`Rol de ${u.nombre}`}
                         value={u.rol}
-                        disabled={u.rol === 'propietario' && currentUser.rol !== 'propietario'}
-                        onChange={(e) => changeUsuarioRol(u.id, e.target.value as RolEmpresa)}
+                        disabled={!canManage || u.correo.toLowerCase() === currentUser.correo.toLowerCase()}
+                        onChange={(e) => void cambiarRol(u, e.target.value as RolEmpresa)}
                         className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
                       >
                         {currentUser.rol === 'propietario' && (
@@ -154,7 +184,18 @@ export const UsuariosPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-2">
-                        {!u.aceptado_en && (
+                        {canManage && u.aceptado_en && (
+                          <button
+                            type="button"
+                            onClick={() => void restablecer(u.correo)}
+                            title="Generar contraseña temporal"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            Restablecer contraseña
+                          </button>
+                        )}
+                        {canManage && !u.aceptado_en && (
                           <button
                             type="button"
                             onClick={() => acceptInvitation(u.id)}
@@ -165,10 +206,10 @@ export const UsuariosPage: React.FC = () => {
                             Activar acceso
                           </button>
                         )}
-                        {u.rol !== 'propietario' && (
+                        {canManage && u.correo.toLowerCase() !== currentUser.correo.toLowerCase() && (
                           <button
                             type="button"
-                            onClick={() => removeUsuario(u.id)}
+                            onClick={() => void quitarAcceso(u.correo)}
                             title="Revocar acceso"
                             className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                           >
@@ -240,7 +281,7 @@ export const UsuariosPage: React.FC = () => {
           <div className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
             <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h2 className="text-base font-bold text-slate-900">Invitar colaborador</h2>
+                <h2 className="text-base font-bold text-slate-900">Agregar usuario</h2>
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -253,8 +294,8 @@ export const UsuariosPage: React.FC = () => {
                 <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-slate-600">
                   <Mail className="h-4 w-4 text-blue-600" />
                   <span>
-                    La persona deberá aceptar la invitación antes de ver datos de{' '}
-                    <strong>{activeEmpresa.rfc}</strong>.
+                    Se crea su cuenta con una <strong>contraseña temporal</strong> que verás una sola vez;
+                    al entrar deberá cambiarla. Tendrá acceso a <strong>{activeEmpresa.rfc}</strong>.
                   </span>
                 </div>
 
@@ -314,12 +355,48 @@ export const UsuariosPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    disabled={guardando}
+                    className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                   >
-                    Enviar invitación
+                    {guardando ? 'Creando…' : 'Crear cuenta'}
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Contraseña temporal: se muestra una sola vez */}
+        {credencial && (
+          <div className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+            <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl text-xs">
+              <h2 className="text-base font-bold text-slate-900">Contraseña temporal</h2>
+              <p className="mt-2 text-slate-600">
+                Entrégala en persona o por un medio privado a <strong>{credencial.correo}</strong>. No se volverá a mostrar;
+                al entrar, la plataforma le pedirá cambiarla.
+              </p>
+              <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <code className="font-mono-code text-sm font-bold text-slate-900">{credencial.password}</code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(credencial.password);
+                    showToast('Contraseña copiada');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" /> Copiar
+                </button>
+              </div>
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setCredencial(null)}
+                  className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  Listo, ya la guardé
+                </button>
+              </div>
             </div>
           </div>
         )}
