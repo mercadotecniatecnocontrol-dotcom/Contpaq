@@ -10,7 +10,8 @@ import { fetchRemoteXml, queueXmlDeleteEmpresa, queueXmlPush } from '../storage/
  * También guarda el XML ORIGINAL timbrado (con sello del SAT) para poder descargarlo tal cual.
  */
 
-const XML_DIR = path.resolve(process.cwd(), 'server', 'data', 'xml');
+import { DATA_DIR } from '../runtime';
+const XML_DIR = path.join(DATA_DIR, 'xml');
 const UUID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const MAX_XML_CHARS = 2 * 1024 * 1024;
