@@ -191,7 +191,7 @@ export const EmpresasPage: React.FC = () => {
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="btn btn-secondary inline-flex items-center gap-1.5"
           >
             <Download className="h-3.5 w-3.5" />
             Exportar Excel
@@ -200,7 +200,7 @@ export const EmpresasPage: React.FC = () => {
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+              className="btn btn-primary inline-flex items-center gap-1.5"
             >
               <Plus className="h-4 w-4" />
               Nueva empresa
@@ -297,7 +297,7 @@ export const EmpresasPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+              className="btn btn-primary mt-5 inline-flex items-center gap-1.5"
             >
               <Plus className="h-4 w-4" />
               Registrar empresa (RFC)
@@ -562,7 +562,7 @@ export const EmpresasPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                  className="btn btn-primary"
                 >
                   Guardar empresa
                 </button>
