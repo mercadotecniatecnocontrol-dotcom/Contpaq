@@ -221,6 +221,10 @@ interface FiscalContextValue {
     vigencia_hasta: string;
   }) => void;
   inviteUsuario: (payload: { nombre: string; correo: string; rol: RolEmpresa }) => void;
+  /** Alta real con contraseña temporal (devuelve la contraseña solo si la cuenta es nueva) */
+  guardarCuentaUsuario: (payload: { nombre: string; correo: string; rol: RolEmpresa }) => Promise<{ ok: boolean; error?: string; passwordTemporal?: string }>;
+  restablecerPasswordDe: (correo: string) => Promise<{ ok: boolean; error?: string; passwordTemporal?: string }>;
+  darDeBajaUsuario: (correo: string) => Promise<{ ok: boolean; error?: string }>;
   changeUsuarioRol: (usuarioRowId: string, nuevoRol: RolEmpresa) => void;
   acceptInvitation: (usuarioRowId: string) => void;
   removeUsuario: (usuarioRowId: string) => void;
@@ -512,6 +516,7 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (payload: { currentPassword: string; newPassword: string }) => {
       const res = await fiscalRepository.changePassword(payload);
       if (res.ok) {
+        setAuthUser((prev) => (prev ? { ...prev, debeCambiarPassword: false } : prev));
         showToast('Contraseña actualizada correctamente');
       }
       return res;
@@ -914,6 +919,33 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [activeEmpresa, currentUser, showToast, updateDb],
   );
+
+  const postUsuarios = useCallback(
+    async (ruta: string, payload: Record<string, unknown>) => {
+      try {
+        const res = await fetch(`/api/usuarios/${ruta}`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'x-fiscal-empresa': activeEmpresa.id },
+          body: JSON.stringify({ empresaId: activeEmpresa.id, ...payload }),
+        });
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!res.ok || !data?.ok) return { ok: false, error: (data?.error as string) || `Error ${res.status}` };
+        if (data.state) setDb(data.state as FiscalDatabaseState);
+        return { ok: true, passwordTemporal: data.passwordTemporal as string | undefined };
+      } catch {
+        return { ok: false, error: 'No fue posible conectar con el servidor.' };
+      }
+    },
+    [activeEmpresa.id],
+  );
+
+  const guardarCuentaUsuario = useCallback(
+    (payload: { nombre: string; correo: string; rol: RolEmpresa }) => postUsuarios('cuenta', payload),
+    [postUsuarios],
+  );
+  const restablecerPasswordDe = useCallback((correo: string) => postUsuarios('restablecer', { correo }), [postUsuarios]);
+  const darDeBajaUsuario = useCallback((correo: string) => postUsuarios('baja', { correo }), [postUsuarios]);
 
   const changeUsuarioRol = useCallback(
     (usuarioRowId: string, nuevoRol: RolEmpresa) => {
@@ -1682,6 +1714,9 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         clearEmpresaCfdis,
         updateEfirma,
         inviteUsuario,
+        guardarCuentaUsuario,
+        restablecerPasswordDe,
+        darDeBajaUsuario,
         changeUsuarioRol,
         acceptInvitation,
         removeUsuario,
