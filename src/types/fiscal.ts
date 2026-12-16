@@ -147,6 +147,8 @@ export interface Cfdi {
   cuenta_contable?: string | null;
   // Bandera para Visor SAT (conciliación)
   solo_en_sat?: boolean;
+  /** Última consulta de estatus al servicio público del SAT */
+  ultima_verificacion_sat?: string;
   solo_en_portal?: boolean;
   // Metadatos estructurados de complementos SAT (Nómina 1.2 / Carta Porte 2.0-3.1)
   nomina_info?: {
