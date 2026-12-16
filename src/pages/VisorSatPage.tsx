@@ -153,7 +153,7 @@ export const VisorSatPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => downloadMissingFromSat(missingUuids)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+                className="btn btn-primary inline-flex items-center gap-1.5"
               >
                 <CloudDownload className="h-3.5 w-3.5" />
                 Descargar {missingUuids.length} faltante(s)
