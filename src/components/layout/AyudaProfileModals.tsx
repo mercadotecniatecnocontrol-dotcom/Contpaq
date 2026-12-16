@@ -178,7 +178,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ open, onClose }) => 
                                 selectEmpresa(emp.id);
                                 onClose();
                               }}
-                              className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                              className="btn btn-primary btn-sm"
                             >
                               Seleccionar
                             </button>
@@ -409,7 +409,7 @@ export const AyudaDrawer: React.FC<AyudaDrawerProps> = ({ open, onClose }) => {
                         navigate(activeGuide.route);
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
                     >
                       Ir a {activeGuide.nombreCorto}
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -592,7 +592,7 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
               <button
                 type="button"
                 onClick={markAllNotificationsRead}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 Marcar todas como leídas
