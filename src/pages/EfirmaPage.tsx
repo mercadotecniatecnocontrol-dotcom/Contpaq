@@ -97,7 +97,7 @@ export const EfirmaPage: React.FC = () => {
   };
 
   return (
-    <RoleGuard allowedRoles={['propietario']} sectionName="Administración de e.firma (FIEL)">
+    <RoleGuard allowedRoles={['propietario', 'contador']} sectionName="Administración de e.firma (FIEL)">
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -285,8 +285,9 @@ export const EfirmaPage: React.FC = () => {
                 <span>
                   Tus archivos <code className="font-mono-code">.cer</code>,{' '}
                   <code className="font-mono-code">.key</code> y contraseña se validan
-                  automáticamente para confirmar que correspondan a tu <strong>e.firma (FIEL)</strong>{' '}
-                  y se resguardan cifrados de forma confidencial.
+                  automáticamente para confirmar que correspondan a tu <strong>e.firma (FIEL)</strong>.
+                  Los archivos se resguardan cifrados; la <strong>contraseña no se guarda</strong>: se te
+                  pedirá cada vez que la plataforma necesite firmar ante el SAT.
                 </span>
               </li>
               <li className="flex items-start gap-2">
