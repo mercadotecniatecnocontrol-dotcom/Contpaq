@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FiscalDatabaseState, TipoDocumentoFiscal } from '../src/types/fiscal';
@@ -28,7 +29,8 @@ import {
 } from './sat/satWebService';
 import { syncAspelPendingOnServer } from './contable/aspelSaeConnector';
 import { deleteEmpresaXmls, parseXmlBatchOnServer, readOriginalXmlAsync, storeOriginalXml } from './sat/xmlImport';
-import { remoteReady } from './storage/supabaseSync';
+import { fetchRemoteDoc, queueDocPush, remoteReady } from './storage/supabaseSync';
+import { DATA_DIR, IS_SERVERLESS } from './runtime';
 import { consultarEstatusLote, descargarLista69b, parseLista69b } from './sat/satPublico';
 import {
   authenticateCredentials,
@@ -62,7 +64,7 @@ const MAX_DEFAULT_BODY_BYTES = 256 * 1024; // 256 KB para el resto de operacione
 const SAFE_EMPRESA_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_PERIODO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const VALID_DOC_TIPOS = new Set<TipoDocumentoFiscal>(['constancia', 'opinion_sat', 'opinion_imss']);
-const DOCS_STORAGE_DIR = path.resolve(process.cwd(), 'server', 'data', 'docs');
+const DOCS_STORAGE_DIR = path.join(DATA_DIR, 'docs');
 
 const CONFIGURED_ALLOWED_ORIGINS = new Set(
   String(process.env.FISCAL_ALLOWED_ORIGINS || '')
@@ -133,7 +135,18 @@ function readRequestBody(
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (!failed) resolve(Buffer.concat(chunks).toString('utf-8'));
+      if (failed) return;
+      const buf = Buffer.concat(chunks);
+      // El navegador comprime los envíos grandes (gzip) para caber en el límite de Vercel
+      if (String(req.headers['content-encoding'] || '').trim().toLowerCase() === 'gzip') {
+        try {
+          resolve(zlib.gunzipSync(buf, { maxOutputLength: maxBytes }).toString('utf-8'));
+        } catch {
+          reject(new PayloadTooLargeError(maxBytes));
+        }
+        return;
+      }
+      resolve(buf.toString('utf-8'));
     });
     req.on('error', (err) => {
       if (!failed) reject(err);
@@ -247,7 +260,9 @@ export async function handleApiRequest(
     return true;
   }
 
-  const clientIp = String(req.socket?.remoteAddress || '127.0.0.1');
+  // En Vercel la conexión llega desde su proxy: la IP real del usuario viene en x-real-ip (la pone Vercel)
+  const vercelIp = IS_SERVERLESS && typeof req.headers['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : '';
+  const clientIp = String(vercelIp || req.socket?.remoteAddress || '127.0.0.1');
   const rate = checkRateLimit(clientIp);
   if (!rate.allowed) {
     sendJson(res, 429, {
@@ -1389,10 +1404,12 @@ export async function handleApiRequest(
       }
 
       const pdfBuffer = Buffer.from(body.pdfBase64, 'base64');
-      if (pdfBuffer.length < 64 || pdfBuffer.length > 12 * 1024 * 1024) {
+      // Vercel acepta máximo 4.5 MB por petición: en la nube el PDF puede pesar hasta 3 MB
+      const maxPdfMb = IS_SERVERLESS ? 3 : 12;
+      if (pdfBuffer.length < 64 || pdfBuffer.length > maxPdfMb * 1024 * 1024) {
         sendJson(res, 422, {
           ok: false,
-          error: 'El archivo PDF está vacío o excede el tamaño máximo permitido (12 MB).',
+          error: `El archivo PDF está vacío o excede el tamaño máximo permitido (${maxPdfMb} MB).`,
         });
         return true;
       }
@@ -1414,6 +1431,7 @@ export async function handleApiRequest(
       const tmpFile = `${targetFile}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
       fs.writeFileSync(tmpFile, pdfBuffer, { mode: 0o600 });
       fs.renameSync(tmpFile, targetFile);
+      queueDocPush(`${access.empresaId}_${body.tipo}`, access.empresaId, body.tipo, pdfBuffer.toString('base64'));
 
       const pdfUrl = `/api/documentos/pdf?empresaId=${encodeURIComponent(access.empresaId)}&tipo=${encodeURIComponent(body.tipo)}&v=${Date.now()}`;
       sendJson(res, 200, {
@@ -1450,6 +1468,14 @@ export async function handleApiRequest(
       }
 
       const targetFile = path.join(DOCS_STORAGE_DIR, `${access.empresaId}_${tipo}.pdf`);
+      if (!fs.existsSync(targetFile)) {
+        // No está en esta copia del servidor: se baja de Supabase y se guarda como caché
+        const remoto = await fetchRemoteDoc(`${access.empresaId}_${tipo}`);
+        if (remoto) {
+          if (!fs.existsSync(DOCS_STORAGE_DIR)) fs.mkdirSync(DOCS_STORAGE_DIR, { recursive: true });
+          fs.writeFileSync(targetFile, Buffer.from(remoto, 'base64'), { mode: 0o600 });
+        }
+      }
       if (!fs.existsSync(targetFile)) {
         sendJson(res, 404, { ok: false, error: 'Documento PDF no encontrado en el repositorio.' });
         return true;
