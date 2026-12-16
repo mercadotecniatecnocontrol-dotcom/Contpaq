@@ -193,7 +193,7 @@ export const SincronizacionPage: React.FC = () => {
           <button
             type="button"
             onClick={handleExport}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="btn btn-secondary inline-flex items-center gap-1.5"
           >
             <Download className="h-3.5 w-3.5" />
             Exportar Excel
@@ -207,7 +207,7 @@ export const SincronizacionPage: React.FC = () => {
                   setProgress({ done: 0, total: 0 });
                   setManualModal(true);
                 }}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+                className="btn btn-primary inline-flex items-center gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Cargar XML / ZIP
@@ -215,7 +215,7 @@ export const SincronizacionPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHistModal(true)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="btn btn-secondary inline-flex items-center gap-1.5"
               >
                 <History className="h-3.5 w-3.5" />
                 Descarga histórica
@@ -257,7 +257,7 @@ export const SincronizacionPage: React.FC = () => {
               type="button"
               disabled={verificacionSatEnCurso}
               onClick={() => void actualizarLista69b()}
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              className="btn btn-secondary inline-flex items-center gap-1.5"
             >
               <Download className="h-3.5 w-3.5" />
               Descargar lista 69-B del SAT
@@ -294,7 +294,7 @@ export const SincronizacionPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('empresas')}
-            className="btn-tactile rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+            className="btn btn-primary"
           >
             Registrar empresa (RFC)
           </button>
@@ -318,7 +318,7 @@ export const SincronizacionPage: React.FC = () => {
                 setSummary(null);
                 setManualModal(true);
               }}
-              className="btn-tactile rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+              className="btn btn-primary"
             >
               Subir ZIP / XML ahora
             </button>
@@ -494,7 +494,7 @@ export const SincronizacionPage: React.FC = () => {
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 disabled:opacity-40 cursor-pointer"
+              className="btn btn-secondary btn-sm"
             >
               Anterior
             </button>
@@ -505,7 +505,7 @@ export const SincronizacionPage: React.FC = () => {
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 disabled:opacity-40 cursor-pointer"
+              className="btn btn-secondary btn-sm"
             >
               Siguiente
             </button>
@@ -663,7 +663,7 @@ export const SincronizacionPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleAutoCreateEmpresaAndImport}
-                        className="btn-tactile shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                        className="btn btn-primary shrink-0"
                       >
                         Crear empresa e importar
                       </button>
@@ -724,7 +724,7 @@ export const SincronizacionPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setManualModal(false)}
-                className="btn-tactile rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                className="btn btn-primary"
               >
                 Listo
               </button>
@@ -796,7 +796,7 @@ export const SincronizacionPage: React.FC = () => {
                     triggerHistoricalSync(selectedYears);
                     setHistModal(false);
                   }}
-                  className="btn-tactile rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+                  className="btn btn-primary"
                 >
                   Iniciar descarga histórica
                 </button>
