@@ -260,6 +260,9 @@ interface FiscalContextValue {
   syncAspelNow: () => void;
   assignPolizaAspel: (uuid: string, poliza: string, cuenta: string) => void;
   downloadMissingFromSat: (uuids: string[]) => void;
+  verificarEstatusSat: () => Promise<void>;
+  actualizarLista69b: (archivo?: File | null) => Promise<void>;
+  verificacionSatEnCurso: boolean;
   incrementAiQueries: () => void;
   assistantMessages: AssistantMessage[];
   assistantThinking: boolean;
@@ -1305,6 +1308,64 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast, updateDb],
   );
 
+  const [verificacionSatEnCurso, setVerificacionSatEnCurso] = useState(false);
+
+  const postSatPublico = useCallback(
+    async (ruta: string, payload: Record<string, unknown>) => {
+      const res = await fetch(`/api/sat/${ruta}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'x-fiscal-empresa': activeEmpresa.id },
+        body: JSON.stringify({ empresaId: activeEmpresa.id, ...payload }),
+      });
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok || !data?.ok) throw new Error((data?.error as string) || `Error ${res.status}`);
+      if (data.state) setDb(data.state as FiscalDatabaseState);
+      return data;
+    },
+    [activeEmpresa.id],
+  );
+
+  const verificarEstatusSat = useCallback(async () => {
+    if (!activeEmpresa.id) return;
+    setVerificacionSatEnCurso(true);
+    try {
+      const r = await postSatPublico('estatus', {});
+      const cambios = (r.cambios as unknown[]) || [];
+      const restantes = Number(r.restantes || 0);
+      showToast(
+        `Estatus SAT: ${r.revisados} revisado(s), ${cambios.length} cambio(s)` +
+          `${Number(r.errores) > 0 ? `, ${r.errores} sin respuesta del SAT` : ''}` +
+          `${restantes > 0 ? `. Quedan ${restantes}: vuelve a pulsar para continuar.` : '.'}`,
+      );
+    } catch (err) {
+      showToast(`No se pudo verificar en el SAT: ${(err as Error).message}`);
+    } finally {
+      setVerificacionSatEnCurso(false);
+    }
+  }, [activeEmpresa.id, postSatPublico, showToast]);
+
+  const actualizarLista69b = useCallback(
+    async (archivo?: File | null) => {
+      if (!activeEmpresa.id) return;
+      setVerificacionSatEnCurso(true);
+      try {
+        let csv: string | undefined;
+        if (archivo) {
+          const buf = await archivo.arrayBuffer();
+          csv = new TextDecoder('windows-1252').decode(buf);
+        }
+        const r = await postSatPublico('lista69b', csv ? { csv } : {});
+        showToast(`Lista 69-B actualizada: ${r.total} contribuyentes (${r.definitivos} definitivos, ${r.presuntos} presuntos).`);
+      } catch (err) {
+        showToast((err as Error).message);
+      } finally {
+        setVerificacionSatEnCurso(false);
+      }
+    },
+    [activeEmpresa.id, postSatPublico, showToast],
+  );
+
   const downloadMissingFromSat = useCallback(
     (uuids: string[]) => {
       if (uuids.length === 0) return;
@@ -1637,6 +1698,9 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncAspelNow,
         assignPolizaAspel,
         downloadMissingFromSat,
+        verificarEstatusSat,
+        actualizarLista69b,
+        verificacionSatEnCurso,
         incrementAiQueries,
         assistantMessages,
         assistantThinking,
