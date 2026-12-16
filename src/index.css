@@ -451,6 +451,69 @@
   transform: translateY(0) scale(0.97);
 }
 
+/* ==========================================================================
+   SISTEMA DE BOTONES UNIFICADO
+   .btn + variante (primary | secondary | danger | success) + tamaño opcional (btn-sm | btn-icon)
+   ========================================================================== */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap cursor-pointer select-none;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2;
+    @apply disabled:cursor-not-allowed disabled:opacity-50;
+    transition:
+      transform 160ms var(--ease-spring),
+      background-color 180ms ease,
+      box-shadow 180ms ease,
+      border-color 180ms ease,
+      color 180ms ease;
+  }
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.97);
+  }
+  .btn-sm {
+    @apply rounded-lg px-3 py-1.5 text-xs;
+  }
+  .btn-icon {
+    @apply rounded-lg p-1.5;
+  }
+  .btn-primary {
+    @apply bg-blue-600 text-white shadow-xs hover:bg-blue-700;
+  }
+  .btn-secondary {
+    @apply border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900;
+  }
+  .btn-danger {
+    @apply bg-rose-600 text-white shadow-xs hover:bg-rose-700 focus-visible:ring-rose-500;
+  }
+  .btn-success {
+    @apply bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 focus-visible:ring-emerald-500;
+  }
+}
+
+/* Anillo de foco visible y consistente para teclado en campos y controles */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+    border-color: var(--color-blue-500);
+    box-shadow: 0 0 0 3px rgb(36 110 176 / 0.18);
+  }
+  button:focus-visible,
+  a:focus-visible,
+  [role='tab']:focus-visible {
+    outline: 2px solid var(--color-blue-500);
+    outline-offset: 2px;
+  }
+  /* El panel de la ventana recibe el foco al abrir, sin marco visible */
+  [role='dialog'][tabindex='-1']:focus {
+    outline: none;
+  }
+}
+
 /* Custom sleek scrollbars for dense fiscal tables */
 ::-webkit-scrollbar {
   width: 6px;
