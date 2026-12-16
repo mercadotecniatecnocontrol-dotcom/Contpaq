@@ -56,6 +56,10 @@ export interface PublicAuthUser {
 }
 
 interface StoredAuthUser extends PublicAuthUser {
+  /** true cuando la persona ya asignó su propia contraseña */
+  passwordPropia?: boolean;
+  /** true cuando ya se le puso la contraseña inicial común (se aplica una sola vez) */
+  inicialComunAplicada?: boolean;
   passwordHash: string;
   passwordSalt: string;
   activo: boolean;
@@ -273,6 +277,48 @@ export function generarPasswordTemporal(): string {
  * Crea la cuenta si no existe (con contraseña temporal) o actualiza nombre/rol/área si ya existe.
  * Devuelve la contraseña temporal solo cuando la cuenta es nueva.
  */
+/**
+ * Contraseña inicial común (variable FISCAL_PASSWORD_INICIAL). Sirve SOLO para el primer acceso:
+ * al entrar, la plataforma obliga a asignar una contraseña propia y la común deja de funcionar
+ * para esa persona.
+ */
+export function passwordInicialComun(): string {
+  const p = String(process.env.FISCAL_PASSWORD_INICIAL || '').trim();
+  return p.length >= 10 ? p : '';
+}
+
+/**
+ * A las cuentas indicadas que aún no tienen contraseña propia les pone la contraseña inicial común
+ * y las obliga a cambiarla al entrar. Se aplica una sola vez por cuenta. Devuelve cuántas cambió.
+ */
+export function aplicarPasswordInicialComun(correos: string[]): number {
+  const inicial = passwordInicialComun();
+  if (!inicial) return 0;
+  const objetivo = new Set(correos.map((c) => c.trim().toLowerCase()));
+  const users = loadUsers();
+  const cambiados: string[] = [];
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < users.length; i++) {
+    const u = users[i];
+    if (!objetivo.has(u.correo.toLowerCase()) || u.passwordPropia || u.inicialComunAplicada) continue;
+    const { hash, salt } = hashPassword(inicial);
+    users[i] = {
+      ...u,
+      passwordHash: hash,
+      passwordSalt: salt,
+      debeCambiarPassword: true,
+      inicialComunAplicada: true,
+      actualizadoEn: nowIso,
+    };
+    cambiados.push(u.id);
+  }
+  if (cambiados.length > 0) {
+    saveUsers(users);
+    saveSessions(loadSessions().filter((s) => !cambiados.includes(s.userId)));
+  }
+  return cambiados.length;
+}
+
 export function upsertCuentaUsuario(payload: {
   nombre: string;
   correo: string;
@@ -295,9 +341,11 @@ export function upsertCuentaUsuario(payload: {
     saveUsers(users);
     return { creada: false, user: toPublicUser(users[idx]) };
   }
-  const passwordTemporal = generarPasswordTemporal();
+  const comun = passwordInicialComun();
+  const passwordTemporal = comun || generarPasswordTemporal();
   const { hash, salt } = hashPassword(passwordTemporal);
   const nuevo: StoredAuthUser = {
+    inicialComunAplicada: Boolean(comun),
     id: `usr-${crypto.randomBytes(6).toString('hex')}`,
     nombre: payload.nombre || correo,
     correo,
@@ -649,6 +697,13 @@ export function changeUserPassword(payload: {
       error: 'La nueva contraseña debe ser diferente a la actual.',
     };
   }
+  if (passwordInicialComun() && newPassword === passwordInicialComun()) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'No puedes usar la contraseña inicial: asigna una contraseña personal.',
+    };
+  }
 
   const users = loadUsers();
   const idx = users.findIndex((u) => u.id === payload.userId && u.activo);
@@ -686,6 +741,7 @@ export function changeUserPassword(payload: {
     passwordHash: hash,
     passwordSalt: salt,
     debeCambiarPassword: false,
+    passwordPropia: true,
     actualizadoEn: new Date().toISOString(),
   };
   saveUsers(users);
