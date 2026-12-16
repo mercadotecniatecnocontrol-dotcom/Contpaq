@@ -51,6 +51,8 @@ export interface PublicAuthUser {
   rol: RolEmpresa;
   area: string;
   ultimoAcceso?: string;
+  /** true = contraseña temporal; la interfaz obliga a cambiarla al entrar */
+  debeCambiarPassword?: boolean;
 }
 
 interface StoredAuthUser extends PublicAuthUser {
@@ -251,7 +253,111 @@ function toPublicUser(u: StoredAuthUser): PublicAuthUser {
     rol: u.rol,
     area: u.area,
     ultimoAcceso: u.ultimoAcceso,
+    debeCambiarPassword: Boolean(u.debeCambiarPassword),
   };
+}
+
+// =========================================================================
+// ALTA Y ADMINISTRACIÓN DE CUENTAS
+// =========================================================================
+/** Contraseña temporal legible (sin 0/O/1/l) con letras y números. */
+export function generarPasswordTemporal(): string {
+  const abc = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  const num = '23456789';
+  const pick = (set: string, n: number) =>
+    Array.from(crypto.randomBytes(n), (b) => set[b % set.length]).join('');
+  return `Tc-${pick(abc, 5)}${pick(num, 3)}${pick(abc, 3)}`;
+}
+
+/**
+ * Crea la cuenta si no existe (con contraseña temporal) o actualiza nombre/rol/área si ya existe.
+ * Devuelve la contraseña temporal solo cuando la cuenta es nueva.
+ */
+export function upsertCuentaUsuario(payload: {
+  nombre: string;
+  correo: string;
+  rol: RolEmpresa;
+  area: string;
+}): { creada: boolean; passwordTemporal?: string; user: PublicAuthUser } {
+  const correo = String(payload.correo || '').trim().toLowerCase();
+  const users = loadUsers();
+  const nowIso = new Date().toISOString();
+  const idx = users.findIndex((u) => u.correo.toLowerCase() === correo);
+  if (idx >= 0) {
+    users[idx] = {
+      ...users[idx],
+      nombre: payload.nombre || users[idx].nombre,
+      rol: payload.rol,
+      area: payload.area || users[idx].area,
+      activo: true,
+      actualizadoEn: nowIso,
+    };
+    saveUsers(users);
+    return { creada: false, user: toPublicUser(users[idx]) };
+  }
+  const passwordTemporal = generarPasswordTemporal();
+  const { hash, salt } = hashPassword(passwordTemporal);
+  const nuevo: StoredAuthUser = {
+    id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+    nombre: payload.nombre || correo,
+    correo,
+    rol: payload.rol,
+    area: payload.area || '',
+    passwordHash: hash,
+    passwordSalt: salt,
+    activo: true,
+    creadoEn: nowIso,
+    actualizadoEn: nowIso,
+    debeCambiarPassword: true,
+  };
+  saveUsers([...users, nuevo]);
+  return { creada: true, passwordTemporal, user: toPublicUser(nuevo) };
+}
+
+/** Genera una nueva contraseña temporal y cierra todas las sesiones de esa cuenta. */
+export function restablecerPasswordUsuario(correo: string): { ok: boolean; passwordTemporal?: string; error?: string } {
+  const correoNorm = String(correo || '').trim().toLowerCase();
+  const users = loadUsers();
+  const idx = users.findIndex((u) => u.correo.toLowerCase() === correoNorm);
+  if (idx < 0) return { ok: false, error: 'Ese correo no tiene cuenta en la plataforma.' };
+  const passwordTemporal = generarPasswordTemporal();
+  const { hash, salt } = hashPassword(passwordTemporal);
+  users[idx] = {
+    ...users[idx],
+    passwordHash: hash,
+    passwordSalt: salt,
+    activo: true,
+    debeCambiarPassword: true,
+    actualizadoEn: new Date().toISOString(),
+  };
+  saveUsers(users);
+  saveSessions(loadSessions().filter((s) => s.userId !== users[idx].id));
+  const lockouts = loadLockouts();
+  let cambio = false;
+  for (const k of Object.keys(lockouts)) {
+    if (k.endsWith(`::${correoNorm}`) || k === `acct::${correoNorm}`) {
+      delete lockouts[k];
+      cambio = true;
+    }
+  }
+  if (cambio) saveLockouts(lockouts);
+  return { ok: true, passwordTemporal };
+}
+
+/** Desactiva la cuenta (no se borra, para conservar la bitácora) y cierra sus sesiones. */
+export function desactivarCuentaUsuario(correo: string): void {
+  const correoNorm = String(correo || '').trim().toLowerCase();
+  const users = loadUsers();
+  const idx = users.findIndex((u) => u.correo.toLowerCase() === correoNorm);
+  if (idx < 0) return;
+  users[idx] = { ...users[idx], activo: false, actualizadoEn: new Date().toISOString() };
+  saveUsers(users);
+  saveSessions(loadSessions().filter((s) => s.userId !== users[idx].id));
+}
+
+export function existeCuenta(correo: string): boolean {
+  const correoNorm = String(correo || '').trim().toLowerCase();
+  return loadUsers().some((u) => u.correo.toLowerCase() === correoNorm);
 }
 
 export function extractSessionToken(req: IncomingMessage): string | null {
@@ -579,6 +685,7 @@ export function changeUserPassword(payload: {
     ...user,
     passwordHash: hash,
     passwordSalt: salt,
+    debeCambiarPassword: false,
     actualizadoEn: new Date().toISOString(),
   };
   saveUsers(users);
