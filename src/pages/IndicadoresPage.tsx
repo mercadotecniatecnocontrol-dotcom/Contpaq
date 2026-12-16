@@ -266,7 +266,7 @@ export const IndicadoresPage: React.FC = () => {
             <button
               type="button"
               onClick={() => showToast('Indicadores revalidados sobre el repositorio actual')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary inline-flex items-center gap-1.5"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Revalidar
@@ -274,7 +274,7 @@ export const IndicadoresPage: React.FC = () => {
             <button
               type="button"
               onClick={handleExportSummary}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary inline-flex items-center gap-1.5"
             >
               <Download className="h-3.5 w-3.5" />
               Exportar Excel
@@ -284,7 +284,7 @@ export const IndicadoresPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setGroupModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="btn btn-secondary inline-flex items-center gap-1.5"
                 >
                   <FolderPlus className="h-3.5 w-3.5" />
                   Grupo
@@ -295,7 +295,7 @@ export const IndicadoresPage: React.FC = () => {
                     setCreadoConIa(false);
                     setBuilderOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+                  className="btn btn-primary inline-flex items-center gap-1.5"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Nuevo / Describir con texto
@@ -462,7 +462,7 @@ export const IndicadoresPage: React.FC = () => {
             <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                  <Briefcase className="h-3.5 w-3.5 text-indigo-600" />
+                  <Briefcase className="h-3.5 w-3.5 text-blue-600" />
                   Sueldos y salarios
                 </span>
                 {renderPctBadge(finData.nomina.sueldosNetosPct)}
@@ -906,7 +906,7 @@ export const IndicadoresPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setSortBy((s) => (s === 'az' ? 'incidencias' : 'az'))}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
               <ArrowDownAZ className="h-3.5 w-3.5" />
               {sortBy === 'az' ? 'Nombre A → Z' : 'Más incidencias'}
@@ -1141,7 +1141,7 @@ export const IndicadoresPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setBuilderOpen(true)}
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                          className="btn btn-primary mt-3 inline-flex items-center gap-1.5"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           Crear indicador con texto
@@ -1448,7 +1448,7 @@ export const IndicadoresPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleApplyAiPrompt}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    className="btn btn-primary btn-sm"
                   >
                     Generar filtro
                   </button>
@@ -1615,7 +1615,7 @@ export const IndicadoresPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    className="btn btn-primary"
                   >
                     Guardar indicador
                   </button>
@@ -1666,7 +1666,7 @@ export const IndicadoresPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    className="btn btn-primary btn-sm"
                   >
                     Crear grupo
                   </button>
