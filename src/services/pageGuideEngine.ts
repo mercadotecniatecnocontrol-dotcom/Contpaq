@@ -805,6 +805,49 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     ],
   },
 
+  control_pagos: {
+    route: 'control_pagos',
+    titulo: 'Control de pagos por factura',
+    nombreCorto: 'Control de pagos',
+    rutaHash: '#fiscal/control_pagos',
+    ubicacionMenu: 'Menú lateral → Pagos → Control de pagos',
+    proposito:
+      'Registra qué facturas están pagadas, en parcialidades o pendientes. Permite dividir una factura en varios pagos por porcentaje o monto, registrar cada pago con su referencia bancaria y uno o varios comprobantes, y deja un historial de quién hizo cada movimiento.',
+    seccionesYElementos: [
+      'Filtros: Recibidas (proveedores) o Emitidas (clientes), estatus Pagado / Parcial / Pendiente, búsqueda por RFC, nombre, folio o UUID.',
+      'Tabla: total de la factura, pagado, saldo, porcentaje pagado, próxima parcialidad y estatus.',
+      'Detalle de la factura: plan de parcialidades (iguales o personalizadas), pagos registrados con comprobantes y el historial completo.',
+      'Exportar pendientes: descarga en Excel las facturas con saldo por pagar o cobrar.',
+    ],
+    dudasFrecuentes: [
+      {
+        pregunta: '¿Quién puede registrar pagos?',
+        respuesta:
+          'Solo Propietarios y el rol Pagos. Contabilidad y Consulta pueden ver la información y descargar comprobantes, pero no modificar.',
+      },
+      {
+        pregunta: '¿Se puede borrar un pago?',
+        respuesta:
+          'Sí, pero hay que escribir el motivo y queda registrado en el historial con el nombre de quien lo eliminó.',
+      },
+    ],
+    rutasRelacionadas: [
+      {
+        route: 'recibidos',
+        rutaHash: '#fiscal/recibidos',
+        nombre: 'CFDIs recibidos',
+        relacion: 'Las facturas de proveedores que aparecen aquí para su pago.',
+      },
+      {
+        route: 'emitidos',
+        rutaHash: '#fiscal/emitidos',
+        nombre: 'CFDIs emitidos',
+        relacion: 'Las facturas a clientes cuyo cobro se registra aquí.',
+      },
+    ],
+    followUps: ['¿Qué facturas están pendientes de pago?', 'Resumen ejecutivo de la empresa'],
+  },
+
   asistente: {
     route: 'asistente',
     titulo: 'Asistente Tecno y Comprensión Multi-Documento',
@@ -1141,6 +1184,11 @@ function buildLiveRouteSnapshot(
     case 'consumo': {
       const con = state.consumos.find((c) => c.empresa_id === empresa.id);
       return `En este momento en **Usos y consumos**: **${companyCfdis.length}/${con?.cfdi_ejercicio_limite ?? 25000}** CFDIs en el ejercicio (**${con?.cfdi_historicos ?? companyCfdis.length}** históricos), **${con?.consultas_ia_mes ?? 0}/${con?.consultas_ia_limite ?? 500}** consultas mensuales a Asistente Tecno y **${con?.almacenamiento_mb ?? 0} MB** utilizados.`;
+    }
+    case 'control_pagos': {
+      const cps = (state.control_pagos || []).filter((c) => c.empresa_id === empresa.id);
+      const conPagos = cps.filter((c) => c.pagos.length > 0).length;
+      return `En este momento en **Control de pagos**: ${conPagos} factura(s) de **${empresa.razon_social}** tienen pagos registrados y ${cps.filter((c) => c.plan.length > 0).length} tienen plan de parcialidades.`;
     }
     case 'asistente': {
       return `En este momento en **Asistente Tecno**: conectado en vivo con la base de datos de **${empresa.razon_social} (${empresa.rfc})**, auditando **${companyCfdis.length} CFDIs**, cédulas de IVA/ISR y motor de comprensión documental (PDF, Word, PPTX, Excel, CSV, XML y ZIP).`;
