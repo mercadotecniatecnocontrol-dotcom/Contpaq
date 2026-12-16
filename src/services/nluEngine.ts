@@ -63,6 +63,8 @@ export interface AnalyzedIntent {
   isOffTopic: boolean;
   wasTypoCorrected: boolean;
   interpretationNote?: string;
+  /** Temas con mayor puntaje (para sugerir "¿Quisiste decir…?") */
+  candidatos: SemanticTopic[];
 }
 
 // Abreviaturas y modismos frecuentes en español de México
@@ -746,5 +748,6 @@ export function analyzeUserIntent(rawPrompt: string, hasAttachment = false): Ana
     isOffTopic,
     wasTypoCorrected: wasCorrected,
     interpretationNote,
+    candidatos: scored.slice(0, 3).map((x) => x.topic),
   };
 }
