@@ -290,7 +290,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={() => setNotifOpen((o) => !o)}
             aria-label="Centro de notificaciones"
-            className="btn-tactile relative rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="btn btn-secondary btn-icon relative"
           >
             <Bell className="h-4 w-4" />
             {bellBadgeCount > 0 && (
@@ -560,7 +560,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       setRoleOpen(false);
                       onOpenProfile();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="btn btn-secondary btn-sm flex w-full items-center gap-2"
                   >
                     <UserCircle2 className="h-3.5 w-3.5 text-blue-600" />
                     Mi perfil y empresas
@@ -573,7 +573,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       setRoleOpen(false);
                       onOpenHelp();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="btn btn-secondary btn-sm flex w-full items-center gap-2"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-blue-600" />
                     Manual de referencia y ayuda
