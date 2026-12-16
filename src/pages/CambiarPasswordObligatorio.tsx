@@ -79,7 +79,7 @@ export const CambiarPasswordObligatorio: React.FC = () => {
           <button
             type="submit"
             disabled={enviando}
-            className="rounded-xl bg-[#0e4b85] px-4 py-2 font-semibold text-white hover:bg-[#0b3c6c] disabled:opacity-50 cursor-pointer"
+            className="btn btn-primary"
           >
             {enviando ? 'Guardando…' : 'Guardar y entrar'}
           </button>
