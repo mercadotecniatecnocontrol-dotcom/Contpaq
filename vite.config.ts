@@ -39,7 +39,15 @@ const PRODUCTION_CSP = [
 
 const PRODUCTION_HTTP_CSP = `${PRODUCTION_CSP}; frame-ancestors 'none'`;
 
-const PREVIEW_STATIC_ALLOWLIST = new Set(['/', '/index.html', '/logotecno.png', '/pdf.worker.min.mjs']);
+const PREVIEW_STATIC_ALLOWLIST = new Set([
+  '/',
+  '/index.html',
+  '/logotecno.png',
+  '/favicon.ico',
+  '/favicon.png',
+  '/apple-touch-icon.png',
+  '/pdf.worker.min.mjs',
+]);
 const PREVIEW_ASSET_RE = /^\/assets\/[a-zA-Z0-9._-]+\.(?:js|mjs|css|woff2?|png|svg|ico)$/;
 
 const DEV_BLOCKED_PREFIXES = [
