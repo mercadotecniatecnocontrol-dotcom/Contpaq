@@ -23,6 +23,10 @@ const LOCKOUT_WINDOW_MS = 5 * 60 * 1000; // 5 minutos
 const ACCOUNT_LOCKOUT_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
 const MAX_PASSWORD_CHARS = 128;
 const MAX_SESSIONS_PER_USER = 10;
+/** Una sesión sin actividad por más de 10 minutos queda cerrada (aunque se haya marcado "Mantener sesión"). */
+export const SESSION_IDLE_MS = 10 * 60 * 1000;
+/** Cada cuánto se registra la actividad como máximo (evita escribir en cada petición). */
+const SESSION_TOUCH_MS = 60 * 1000;
 
 // Correo titular inicial (la contraseña inicial jamás se hardcodea en código fuente)
 export const INITIAL_ADMIN_EMAIL =
@@ -641,6 +645,18 @@ export function getAuthenticatedSession(req: IncomingMessage): {
   const sessions = loadSessions();
   const session = sessions.find((s) => s.tokenHash === tokenHash);
   if (!session) return { authenticated: false };
+
+  // Cierre por inactividad: más de 10 minutos sin peticiones
+  const ahora = Date.now();
+  const ultimo = new Date(session.lastSeenAt || 0).getTime() || 0;
+  if (ahora - ultimo > SESSION_IDLE_MS) {
+    saveSessions(sessions.filter((s) => s.tokenHash !== tokenHash));
+    return { authenticated: false };
+  }
+  if (ahora - ultimo > SESSION_TOUCH_MS) {
+    session.lastSeenAt = new Date(ahora).toISOString();
+    saveSessions(sessions);
+  }
 
   const users = loadUsers();
   const user = users.find((u) => u.id === session.userId && u.activo);

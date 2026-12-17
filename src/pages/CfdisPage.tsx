@@ -236,6 +236,7 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
     openCfdiDetail,
     openCfdiPdf,
     navigate,
+    showToast,
   } = useFiscal();
 
   const defaultCols = direccion === 'E' ? DEFAULT_VISIBLE_EMITIDOS : DEFAULT_VISIBLE_RECIBIDOS;
@@ -296,6 +297,74 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
       setVisibleCols(defaultCols);
     }
   }, [colStorageKey, defaultCols]);
+
+  // Filtros recordados y enlace compartible: #fiscal/emitidos?desde=2026-11-01&hasta=...&metodo=PPD
+  // Prioridad: 1) enlace que te compartieron, 2) los últimos filtros que usaste en este equipo.
+  const claveFiltros = `tc_filtros_cfdi_${direccion}`;
+  const [filtrosListos, setFiltrosListos] = useState(false);
+  useEffect(() => {
+    let f: Record<string, string> = {};
+    try {
+      const q = window.location.hash.split('?')[1];
+      // Si vienes desde otra pantalla (Dashboard, Asistente…) mandan los filtros de esa pantalla
+      if (q) f = Object.fromEntries(new URLSearchParams(q));
+      else if (!routePreset) f = JSON.parse(localStorage.getItem(claveFiltros) || '{}');
+    } catch {
+      f = {};
+    }
+    const fecha = /^\d{4}-\d{2}-\d{2}$/;
+    if (fecha.test(f.desde || '')) setFechaIni(f.desde);
+    if (fecha.test(f.hasta || '')) setFechaFin(f.hasta);
+    if (['vigente', 'cancelado', 'en_cancelacion'].includes(f.estatus)) setEstatusTab(f.estatus as typeof estatusTab);
+    if (f.metodo === 'PUE' || f.metodo === 'PPD') setMetodoFilter(f.metodo);
+    if (['I', 'E', 'P', 'N', 'T'].includes(f.tipo)) setTipoFilter(f.tipo as TipoCfdi);
+    if (f.q) setSearch(String(f.q).slice(0, 120));
+    if (f.alertas === '1') setSoloConAlertas(true);
+    if (['15', '20', '50', '0'].includes(f.filas)) setPageSize(Number(f.filas));
+    setFiltrosListos(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveFiltros]);
+
+  const filtrosActuales = useMemo(() => {
+    const f: Record<string, string> = {
+      desde: fechaIni,
+      hasta: fechaFin,
+      estatus: estatusTab === 'todos' ? '' : estatusTab,
+      metodo: metodoFilter === 'ALL' ? '' : metodoFilter,
+      tipo: tipoFilter === 'ALL' ? '' : tipoFilter,
+      q: search.trim(),
+      alertas: soloConAlertas ? '1' : '',
+      filas: pageSize === 20 ? '' : String(pageSize),
+    };
+    return Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''));
+  }, [fechaIni, fechaFin, estatusTab, metodoFilter, tipoFilter, search, soloConAlertas, pageSize]);
+
+  useEffect(() => {
+    if (!filtrosListos) return;
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem(claveFiltros, JSON.stringify(filtrosActuales));
+      } catch {
+        // sin almacenamiento: solo no se recuerdan
+      }
+      const base = `#fiscal/${direccion === 'E' ? 'emitidos' : 'recibidos'}`;
+      const qs = new URLSearchParams(filtrosActuales).toString();
+      const nuevo = qs ? `${base}?${qs}` : base;
+      if (window.location.hash !== nuevo && window.location.hash.startsWith(base)) {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nuevo}`);
+      }
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [filtrosListos, filtrosActuales, claveFiltros, direccion]);
+
+  const copiarEnlace = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast('Enlace copiado: quien lo abra verá estas facturas con los mismos filtros.');
+    } catch {
+      showToast('No se pudo copiar. Copia la dirección del navegador.');
+    }
+  };
 
   // Aplicar presets cuando se navega desde Dashboard, Visor SAT o Indicadores
   useEffect(() => {
@@ -1090,6 +1159,15 @@ export const CfdisPage: React.FC<CfdisPageProps> = ({ direccion }) => {
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reiniciar filtros
+          </button>
+          <button
+            type="button"
+            onClick={() => void copiarEnlace()}
+            className="btn btn-secondary inline-flex items-center gap-1.5"
+            title="Copia un enlace con los filtros actuales"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            Copiar enlace
           </button>
           <button
             type="button"

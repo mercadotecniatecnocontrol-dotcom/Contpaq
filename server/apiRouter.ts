@@ -36,6 +36,7 @@ import {
   type AccionControlPago,
   type ArchivoEntrante,
   aplicarAccion,
+  asignarProyecto,
   buscarComprobante,
   validarArchivos,
 } from './pagos/controlPagos';
@@ -1385,6 +1386,8 @@ export async function handleApiRequest(
         archivos?: ArchivoEntrante[];
         pagoId?: string;
         motivo?: string;
+        uuids?: string[];
+        proyecto?: string;
       }>(raw);
       const empInput = readRequestedEmpresaId(req, body?.empresaId);
       if (!empInput.ok) {
@@ -1395,6 +1398,21 @@ export async function handleApiRequest(
       const access = resolveAuthorizedTargetEmpresa(state, sessionUser, empInput.empresaId, ['propietario', 'pagos']);
       if (!access.ok) {
         sendJson(res, access.statusCode, { ok: false, error: access.error });
+        return true;
+      }
+      // Asignar proyecto a una o varias facturas
+      if (String(body?.accion || '') === 'proyecto') {
+        const pedidos = new Set(
+          (Array.isArray(body?.uuids) ? body.uuids : [body?.uuid]).map((u) => String(u || '').trim().toUpperCase()),
+        );
+        const elegidas = state.cfdis.filter((c) => c.empresa_id === access.empresaId && pedidos.has(c.uuid.toUpperCase()));
+        const rp = asignarProyecto(state, elegidas, sessionUser.nombre, body?.proyecto);
+        if (!rp.ok) {
+          sendJson(res, 422, { ok: false, error: rp.error });
+          return true;
+        }
+        const savedP = backendStorage.saveState(rp.state);
+        sendJson(res, 200, { ok: true, cambiadas: rp.cambiadas, state: filterStateForUser(savedP, sessionUser) });
         return true;
       }
       const uuid = String(body?.uuid || '').trim().toUpperCase();

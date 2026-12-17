@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { CheckCircle2, Clock3 } from 'lucide-react';
 import { useFiscal } from './context/FiscalContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
@@ -11,28 +11,36 @@ import {
 } from './components/layout/AyudaProfileModals';
 import { CfdiDetailModal } from './components/shared/CfdiDetailModal';
 import { PdfRepresentationModal } from './components/shared/PdfRepresentationModal';
+import { PrimerosPasos, rutaNecesitaDatos } from './components/shared/PrimerosPasos';
+import { useTablasResponsivas } from './components/shared/useTablasResponsivas';
 
-import { EmpresasPage } from './pages/EmpresasPage';
-import { EfirmaPage } from './pages/EfirmaPage';
-import { UsuariosPage } from './pages/UsuariosPage';
-import { SincronizacionPage } from './pages/SincronizacionPage';
-import { CfdisPage } from './pages/CfdisPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { IvaPage } from './pages/IvaPage';
-import { IsrPage } from './pages/IsrPage';
-import { VisorSatPage } from './pages/VisorSatPage';
-import { DocumentosPage } from './pages/DocumentosPage';
-import { IndicadoresPage } from './pages/IndicadoresPage';
-import { ContablePage } from './pages/ContablePage';
-import { VinculacionesPage } from './pages/VinculacionesPage';
-import { ConsumoPage } from './pages/ConsumoPage';
-import { AsistentePage } from './pages/AsistentePage';
-import { ControlPagosPage } from './pages/ControlPagosPage';
+// Cada sección se descarga solo cuando se abre (carga inicial más ligera)
+const EmpresasPage = React.lazy(() => import('./pages/EmpresasPage').then((m) => ({ default: m.EmpresasPage })));
+const EfirmaPage = React.lazy(() => import('./pages/EfirmaPage').then((m) => ({ default: m.EfirmaPage })));
+const UsuariosPage = React.lazy(() => import('./pages/UsuariosPage').then((m) => ({ default: m.UsuariosPage })));
+const SincronizacionPage = React.lazy(() => import('./pages/SincronizacionPage').then((m) => ({ default: m.SincronizacionPage })));
+const CfdisPage = React.lazy(() => import('./pages/CfdisPage').then((m) => ({ default: m.CfdisPage })));
+const DashboardPage = React.lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const IvaPage = React.lazy(() => import('./pages/IvaPage').then((m) => ({ default: m.IvaPage })));
+const IsrPage = React.lazy(() => import('./pages/IsrPage').then((m) => ({ default: m.IsrPage })));
+const VisorSatPage = React.lazy(() => import('./pages/VisorSatPage').then((m) => ({ default: m.VisorSatPage })));
+const DocumentosPage = React.lazy(() => import('./pages/DocumentosPage').then((m) => ({ default: m.DocumentosPage })));
+const IndicadoresPage = React.lazy(() => import('./pages/IndicadoresPage').then((m) => ({ default: m.IndicadoresPage })));
+const ContablePage = React.lazy(() => import('./pages/ContablePage').then((m) => ({ default: m.ContablePage })));
+const VinculacionesPage = React.lazy(() => import('./pages/VinculacionesPage').then((m) => ({ default: m.VinculacionesPage })));
+const ConsumoPage = React.lazy(() => import('./pages/ConsumoPage').then((m) => ({ default: m.ConsumoPage })));
+const AsistentePage = React.lazy(() => import('./pages/AsistentePage').then((m) => ({ default: m.AsistentePage })));
+const ControlPagosPage = React.lazy(() => import('./pages/ControlPagosPage').then((m) => ({ default: m.ControlPagosPage })));
+const ResumenProyectosPage = React.lazy(() => import('./pages/ResumenProyectosPage').then((m) => ({ default: m.ResumenProyectosPage })));
 
 const SIDEBAR_STORAGE_KEY = 'tecnocontrol_sidebar_collapsed';
 
 const AuthenticatedShell: React.FC = () => {
-  const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid } = useFiscal();
+  const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid, db, avisoInactividad, seguirConectado, logout } =
+    useFiscal();
+  // En celular las tablas se muestran como tarjetas
+  useTablasResponsivas();
+  const sinCfdis = !db.cfdis.some((c) => c.empresa_id === activeEmpresa.id && !c.solo_en_sat);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -90,6 +98,8 @@ const AuthenticatedShell: React.FC = () => {
         return <UsuariosPage />;
       case 'control_pagos':
         return <ControlPagosPage />;
+      case 'resumen_proyectos':
+        return <ResumenProyectosPage />;
       case 'sincronizacion':
         return <SincronizacionPage />;
       case 'emitidos':
@@ -146,7 +156,14 @@ const AuthenticatedShell: React.FC = () => {
 
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
           <div key={`${activeRoute}-${activeEmpresa.id}`} className="animate-page-enter">
-            {renderPage()}
+            {sinCfdis && rutaNecesitaDatos(activeRoute) ? (
+              <PrimerosPasos modo="completo" />
+            ) : (
+              <>
+                {activeRoute === 'dashboard' && <PrimerosPasos modo="aviso" />}
+                <Suspense fallback={<CargandoSeccion />}>{renderPage()}</Suspense>
+              </>
+            )}
           </div>
         </main>
       </div>
@@ -159,6 +176,35 @@ const AuthenticatedShell: React.FC = () => {
       <NotificationsCenterModal open={allNotifsOpen} onClose={() => setAllNotifsOpen(false)} />
       <FloatingAssistant />
 
+      {/* Aviso antes de cerrar la sesión por inactividad */}
+      {avisoInactividad !== null && (
+        <div
+          className="no-print animate-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) seguirConectado();
+          }}
+        >
+          <div className="animate-modal-pop w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+              <Clock3 className="h-6 w-6" />
+            </span>
+            <h2 className="mt-3 text-base font-bold text-slate-900">¿Sigues ahí?</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Por seguridad, tu sesión se cerrará en <strong className="text-slate-900">{avisoInactividad} s</strong> por
+              inactividad.
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" className="btn btn-secondary" onClick={() => void logout()}>
+                Cerrar sesión
+              </button>
+              <button type="button" className="btn btn-primary" autoFocus onClick={seguirConectado}>
+                Seguir conectado
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Toast feedback */}
       {toastMessage && (
         <div className="no-print animate-toast fixed bottom-5 left-1/2 z-[70] flex items-center gap-2 rounded-full bg-blue-900 px-4 py-2.5 text-xs font-medium text-white shadow-xl ring-1 ring-blue-700/60">
@@ -169,5 +215,17 @@ const AuthenticatedShell: React.FC = () => {
     </div>
   );
 };
+
+const CargandoSeccion: React.FC = () => (
+  <div className="space-y-4" aria-busy="true" aria-label="Cargando sección">
+    <div className="h-8 w-64 animate-pulse rounded-lg bg-slate-200/70" />
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="h-24 animate-pulse rounded-2xl bg-slate-200/60" />
+      ))}
+    </div>
+    <div className="h-72 animate-pulse rounded-2xl bg-slate-200/50" />
+  </div>
+);
 
 export default AuthenticatedShell;

@@ -581,3 +581,65 @@
     page-break-inside: avoid !important;
   }
 }
+
+/* ==========================================================================
+   TABLAS COMO TARJETAS EN CELULAR (clase y etiquetas puestas por useTablasResponsivas)
+   ========================================================================== */
+@media (max-width: 639px) {
+  table.tabla-cards {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  table.tabla-cards thead {
+    display: none;
+  }
+  table.tabla-cards,
+  table.tabla-cards tbody,
+  table.tabla-cards tfoot {
+    display: block;
+  }
+  /* Dos columnas por tarjeta para que no queden tan largas */
+  table.tabla-cards tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-slate-200);
+    border-radius: 12px;
+    background: #fff;
+  }
+  table.tabla-cards td {
+    display: block;
+    padding: 6px 0 !important;
+    border: 0 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    max-width: none !important;
+    overflow-wrap: anywhere;
+  }
+  table.tabla-cards td[data-label=''],
+  table.tabla-cards td[colspan] {
+    grid-column: 1 / -1;
+  }
+  /* Nombre de la columna arriba del valor */
+  table.tabla-cards td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-slate-400);
+  }
+  table.tabla-cards td[data-label='']::before {
+    display: none;
+  }
+  table.tabla-cards td > * {
+    max-width: 100% !important;
+  }
+  table.tabla-cards .btn {
+    white-space: normal;
+  }
+}

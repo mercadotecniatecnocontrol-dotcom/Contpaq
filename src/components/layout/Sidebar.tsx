@@ -21,6 +21,7 @@ import {
   UserCircle2,
   HelpCircle,
   Wallet,
+  FolderKanban,
   X,
 } from 'lucide-react';
 import type { FiscalRoute } from '../../types/fiscal';
@@ -41,6 +42,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { route: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { route: 'asistente', label: 'Asistente Tecno', icon: Sparkles },
+      { route: 'resumen_proyectos', label: 'Resumen por proyecto', icon: FolderKanban },
     ],
   },
   {

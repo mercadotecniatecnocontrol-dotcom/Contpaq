@@ -106,3 +106,38 @@ export async function extractPdfTextFromBuffer(
     }
   }
 }
+
+/**
+ * Dibuja las primeras páginas de un PDF como imágenes (para ver comprobantes dentro del portal
+ * sin descargarlos; la política de seguridad no permite incrustar el PDF directamente).
+ */
+export async function renderPdfPaginas(buffer: ArrayBuffer, maxPaginas = 5, escala = 1.5): Promise<{ imagenes: string[]; total: number }> {
+  const pdfjsLib = await import('pdfjs-dist');
+  if (!workerConfigured && typeof window !== 'undefined') {
+    try {
+      const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+    } catch {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.mjs';
+    }
+    workerConfigured = true;
+  }
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer.slice(0)), useWorkerFetch: false }).promise;
+  const imagenes: string[] = [];
+  try {
+    for (let n = 1; n <= Math.min(pdf.numPages, maxPaginas); n++) {
+      const page = await pdf.getPage(n);
+      const viewport = page.getViewport({ scale: escala });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      await page.render({ canvasContext: ctx, viewport, canvas } as Parameters<typeof page.render>[0]).promise;
+      imagenes.push(canvas.toDataURL('image/png'));
+    }
+    return { imagenes, total: pdf.numPages };
+  } finally {
+    void pdf.cleanup();
+  }
+}

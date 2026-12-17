@@ -848,6 +848,42 @@ export const PAGE_GUIDE_CATALOG: Record<FiscalRoute, PageGuideDefinition> = {
     followUps: ['¿Qué facturas están pendientes de pago?', 'Resumen ejecutivo de la empresa'],
   },
 
+  resumen_proyectos: {
+    route: 'resumen_proyectos',
+    titulo: 'Resumen ejecutivo por proyecto',
+    nombreCorto: 'Resumen por proyecto',
+    rutaHash: '#fiscal/resumen_proyectos',
+    ubicacionMenu: 'Menú lateral → Panorama → Resumen por proyecto',
+    proposito:
+      'Muestra, para cada proyecto, cuánto se facturó a clientes, cuánto se gastó con proveedores, el margen, y lo que falta por cobrar y por pagar. Los proyectos se asignan a las facturas en Control de pagos.',
+    seccionesYElementos: [
+      'Tarjetas: ingresos, gastos, margen, por cobrar y por pagar de los proyectos del año elegido.',
+      'Tabla por proyecto con su margen y saldos; al dar clic se ven sus facturas.',
+      'Renglón "Sin proyecto": facturas que todavía no tienen proyecto asignado.',
+      'Exportar a Excel.',
+    ],
+    dudasFrecuentes: [
+      {
+        pregunta: '¿Cómo asigno una factura a un proyecto?',
+        respuesta:
+          'En Control de pagos: abre la factura y escribe el proyecto, o selecciona varias facturas con las casillas y usa "Asignar proyecto".',
+      },
+      {
+        pregunta: '¿Quién lo puede ver?',
+        respuesta: 'Propietarios y Contabilidad. Los roles Pagos y Consulta no tienen acceso.',
+      },
+    ],
+    rutasRelacionadas: [
+      {
+        route: 'control_pagos',
+        rutaHash: '#fiscal/control_pagos',
+        nombre: 'Control de pagos',
+        relacion: 'Ahí se asigna el proyecto a cada factura y se registran cobros y pagos.',
+      },
+    ],
+    followUps: ['¿Qué facturas están pendientes de pago?', 'Top 5 clientes del año'],
+  },
+
   asistente: {
     route: 'asistente',
     titulo: 'Asistente Tecno y Comprensión Multi-Documento',
@@ -1189,6 +1225,12 @@ function buildLiveRouteSnapshot(
       const cps = (state.control_pagos || []).filter((c) => c.empresa_id === empresa.id);
       const conPagos = cps.filter((c) => c.pagos.length > 0).length;
       return `En este momento en **Control de pagos**: ${conPagos} factura(s) de **${empresa.razon_social}** tienen pagos registrados y ${cps.filter((c) => c.plan.length > 0).length} tienen plan de parcialidades.`;
+    }
+    case 'resumen_proyectos': {
+      const nombres = new Set(
+        (state.control_pagos || []).filter((c) => c.empresa_id === empresa.id && c.proyecto).map((c) => c.proyecto),
+      );
+      return `En este momento en **Resumen por proyecto**: ${nombres.size} proyecto(s) con facturas asignadas en **${empresa.razon_social}**.`;
     }
     case 'asistente': {
       return `En este momento en **Asistente Tecno**: conectado en vivo con la base de datos de **${empresa.razon_social} (${empresa.rfc})**, auditando **${companyCfdis.length} CFDIs**, cédulas de IVA/ISR y motor de comprensión documental (PDF, Word, PPTX, Excel, CSV, XML y ZIP).`;

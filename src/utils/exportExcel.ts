@@ -1,12 +1,24 @@
-import * as XLSX from 'xlsx';
-import JSZip from 'jszip';
 import type { Cfdi, CfdiConcepto } from '../types/fiscal';
 import { sanitizeExcelCell, sanitizeFileName } from './security';
 
+// La librería de Excel (y la de ZIP) se descargan solo al exportar, no al abrir el portal
 export function exportToExcel<T extends Record<string, unknown>>(
   rows: T[],
   fileName: string,
   sheetName = 'Datos',
+): void {
+  void import('xlsx')
+    .then((XLSX) => escribirExcel(XLSX, rows, fileName, sheetName))
+    .catch(() => {
+      window.alert('No se pudo generar el archivo de Excel. Revisa tu conexión e intenta de nuevo.');
+    });
+}
+
+function escribirExcel(
+  XLSX: typeof import('xlsx'),
+  rows: Record<string, unknown>[],
+  fileName: string,
+  sheetName: string,
 ): void {
   const rawRows: Record<string, unknown>[] =
     rows.length > 0 ? rows : [{ Aviso: 'Sin registros con los filtros actuales' }];
@@ -112,6 +124,7 @@ export async function downloadMultipleCfdisBundle(
   _allConceptos: CfdiConcepto[],
   bundleName: string,
 ): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const faltantes: string[] = [];
   for (const c of cfdis) {

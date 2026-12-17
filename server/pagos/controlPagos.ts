@@ -213,6 +213,39 @@ export function aplicarAccion(
   return { ok: true, state: guardar(state, cp), control: cp };
 }
 
+/** Asigna (o quita, con nombre vacío) el proyecto de varias facturas a la vez. */
+export function asignarProyecto(
+  state: FiscalDatabaseState,
+  cfdis: Cfdi[],
+  usuario: string,
+  nombre: unknown,
+): { ok: true; state: FiscalDatabaseState; cambiadas: number } | { ok: false; error: string } {
+  const proyecto = txt(nombre, 80);
+  if (cfdis.length === 0) return { ok: false, error: 'Selecciona al menos una factura.' };
+  if (cfdis.length > 500) return { ok: false, error: 'Máximo 500 facturas por operación.' };
+  let s = state;
+  let cambiadas = 0;
+  const ahora = new Date().toISOString();
+  for (const cfdi of cfdis) {
+    const cp = obtener(s, cfdi.empresa_id, cfdi.uuid);
+    const previo = cp.proyecto || '';
+    if (previo === proyecto) continue;
+    if (proyecto) cp.proyecto = proyecto;
+    else delete cp.proyecto;
+    cp.historial.unshift({
+      fecha: ahora,
+      usuario,
+      accion: proyecto ? 'Proyecto asignado' : 'Proyecto retirado',
+      detalle: proyecto ? `${previo ? `De "${previo}" a ` : ''}"${proyecto}"` : `Se quitó "${previo}"`,
+    });
+    cp.historial = cp.historial.slice(0, 300);
+    cp.actualizado = ahora;
+    s = guardar(s, cp);
+    cambiadas += 1;
+  }
+  return { ok: true, state: s, cambiadas };
+}
+
 /** ¿Este archivo pertenece a algún pago de la empresa? (para no servir archivos ajenos) */
 export function buscarComprobante(
   state: FiscalDatabaseState,

@@ -47,6 +47,37 @@ const PREFS_HIDE_KEY = 'tecnocontrol_fiscal_hide_amounts';
 const PREFS_NOTIF_KEY = 'tecnocontrol_fiscal_notif_prefs';
 const PREFS_EMPRESA_KEY = 'tecnocontrol_fiscal_active_empresa';
 
+// Cierre al cerrar el navegador o reiniciar: cada pestaña abierta del portal deja un "latido"
+// cada 5 s. Si al abrir el portal no hay latido reciente ni otra pestaña que responda, el
+// navegador estuvo cerrado y se pide iniciar sesión de nuevo (aunque la cookie siga guardada).
+const CLAVE_LATIDO = 'tc_latido';
+const CANAL_PESTANAS = 'tc_pestanas';
+const LATIDO_RECIENTE_MS = 20 * 1000;
+const ULTIMO_LATIDO_AL_CARGAR = (() => {
+  try {
+    return Number(localStorage.getItem(CLAVE_LATIDO)) || 0;
+  } catch {
+    return Date.now(); // sin almacenamiento no se puede saber: no se fuerza el cierre
+  }
+})();
+
+/** ¿Hay otra pestaña del portal abierta? (responde aunque esté en segundo plano) */
+function hayOtraPestanaAbierta(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof BroadcastChannel === 'undefined') return resolve(false);
+    const canal = new BroadcastChannel(CANAL_PESTANAS);
+    const fin = (v: boolean) => {
+      canal.close();
+      resolve(v);
+    };
+    canal.onmessage = (e) => {
+      if (e.data === 'aqui-estoy') fin(true);
+    };
+    canal.postMessage('hay-alguien');
+    window.setTimeout(() => fin(false), 600);
+  });
+}
+
 const VALID_ROUTES: FiscalRoute[] = [
   'dashboard',
   'empresas',
@@ -65,6 +96,7 @@ const VALID_ROUTES: FiscalRoute[] = [
   'consumo',
   'asistente',
   'control_pagos',
+  'resumen_proyectos',
 ];
 
 export interface RouteFilterPreset {
@@ -177,7 +209,7 @@ export function canAccessRoute(rol: RolEmpresa, route: FiscalRoute): boolean {
     return true;
   }
   if (rol === 'consulta') {
-    return route !== 'efirma' && route !== 'usuarios';
+    return route !== 'efirma' && route !== 'usuarios' && route !== 'resumen_proyectos';
   }
   if (rol === 'pagos') {
     // Pagos: emitidos y recibidos, sin impuestos ni administración sensible
@@ -295,6 +327,9 @@ interface FiscalContextValue {
   dataLoading: boolean;
   reloadRemoteState: () => Promise<void>;
   authNotice: string | null;
+  /** Segundos que faltan para el cierre por inactividad (null = sin aviso) */
+  avisoInactividad: number | null;
+  seguirConectado: () => void;
   clearAuthNotice: () => void;
   login: (payload: {
     email: string;
@@ -369,10 +404,26 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   // Verificar sesión activa al iniciar el portal (y purgar cualquier rastro local heredado)
+  const primeraVerificacionRef = useRef(true);
   useEffect(() => {
     let active = true;
     purgeLegacyClientStorage(false);
-    void fiscalRepository.getSession().then((res) => {
+    void fiscalRepository.getSession().then(async (res) => {
+      if (!active) return;
+      const esPrimera = primeraVerificacionRef.current;
+      primeraVerificacionRef.current = false;
+      // Navegador cerrado o computadora reiniciada: la sesión no se reutiliza
+      if (
+        esPrimera &&
+        res.authenticated &&
+        Date.now() - ULTIMO_LATIDO_AL_CARGAR > LATIDO_RECIENTE_MS &&
+        !(await hayOtraPestanaAbierta())
+      ) {
+        await fiscalRepository.logout();
+        if (!active) return;
+        res = { ...res, authenticated: false, user: null };
+        setAuthNotice('Por seguridad, la sesión se cierra al cerrar el navegador o reiniciar la computadora. Vuelve a iniciar sesión.');
+      }
       if (!active) return;
       setBackendOnline(res.online);
       if (res.authenticated && res.user) {
@@ -495,6 +546,8 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     purgeLegacyClientStorage(true);
     try {
       localStorage.removeItem(PREFS_EMPRESA_KEY);
+      // Conversaciones del asistente guardadas en esta pestaña
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith('tc_asistente_')) sessionStorage.removeItem(k);
     } catch {
       // ignore
     }
@@ -529,28 +582,117 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast],
   );
 
-  // Cierre automático por inactividad (30 minutos sin interacción)
+  // Latido de la pestaña y respuesta a otras pestañas que preguntan si hay alguien
   useEffect(() => {
     if (!authUser) return;
-    const IDLE_LIMIT_MS = 30 * 60 * 1000;
-    let timer = window.setTimeout(() => {
-      void logout('Tu sesión se cerró automáticamente por inactividad para proteger tu información fiscal.');
-    }, IDLE_LIMIT_MS);
+    const latir = () => {
+      try {
+        localStorage.setItem(CLAVE_LATIDO, String(Date.now()));
+      } catch {
+        // ignorar
+      }
+    };
+    latir();
+    const t = window.setInterval(latir, 5000);
+    window.addEventListener('pagehide', latir);
+    const canal = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CANAL_PESTANAS) : null;
+    if (canal)
+      canal.onmessage = (e) => {
+        if (e.data === 'hay-alguien') canal.postMessage('aqui-estoy');
+      };
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('pagehide', latir);
+      canal?.close();
+    };
+  }, [authUser]);
 
-    const resetIdleTimer = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        void logout('Tu sesión se cerró automáticamente por inactividad para proteger tu información fiscal.');
-      }, IDLE_LIMIT_MS);
+  // Cierre automático por inactividad: 10 minutos sin mover el mouse, teclear o tocar la pantalla.
+  // - Se cuenta por reloj (no con un temporizador), así funciona aunque la computadora se suspenda.
+  // - Se comparte entre pestañas: actividad en una pestaña mantiene viva la sesión en todas.
+  // - Al minuto 9 aparece un aviso para seguir conectado.
+  // - El servidor también la cierra si pasan 10 minutos sin peticiones (ver authService).
+  const [avisoInactividad, setAvisoInactividad] = useState<number | null>(null);
+  const seguirConectadoRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!authUser) return;
+    const LIMITE_MS = 10 * 60 * 1000;
+    const AVISO_MS = 9 * 60 * 1000;
+    const PING_MS = 2 * 60 * 1000;
+    const CLAVE = 'tc_ultima_actividad';
+    let ultimaLocal = Date.now();
+    let ultimoPing = Date.now();
+    let cerrando = false;
+
+    const leerUltima = () => {
+      let compartida = 0;
+      try {
+        compartida = Number(localStorage.getItem(CLAVE)) || 0;
+      } catch {
+        compartida = 0;
+      }
+      return Math.max(ultimaLocal, compartida);
+    };
+    const avisarServidor = () => {
+      ultimoPing = Date.now();
+      void fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
+    };
+    const registrar = () => {
+      ultimaLocal = Date.now();
+      try {
+        localStorage.setItem(CLAVE, String(ultimaLocal));
+      } catch {
+        // ignorar
+      }
+      setAvisoInactividad(null);
+      if (Date.now() - ultimoPing > PING_MS) avisarServidor();
+    };
+    seguirConectadoRef.current = () => {
+      registrar();
+      avisarServidor();
+    };
+    registrar();
+
+    const revisar = () => {
+      if (cerrando) return;
+      const inactivo = Date.now() - leerUltima();
+      if (inactivo >= LIMITE_MS) {
+        cerrando = true;
+        setAvisoInactividad(null);
+        void logout('Tu sesión se cerró por 10 minutos de inactividad. Vuelve a iniciar sesión para continuar.');
+      } else if (inactivo >= AVISO_MS) {
+        setAvisoInactividad(Math.max(0, Math.ceil((LIMITE_MS - inactivo) / 1000)));
+      } else {
+        setAvisoInactividad(null);
+      }
+    };
+    const intervalo = window.setInterval(revisar, 1000);
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') revisar();
     };
 
-    const events: Array<keyof WindowEventMap> = ['mousemove', 'keydown', 'click', 'scroll'];
-    events.forEach((ev) => window.addEventListener(ev, resetIdleTimer, { passive: true }));
+    // Mover el mouse dentro del aviso no cuenta: hay que dar clic en "Seguir conectado"
+    let ultimoEvento = 0;
+    const onActividad = () => {
+      const t = Date.now();
+      if (t - ultimoEvento < 2000) return;
+      ultimoEvento = t;
+      if (Date.now() - leerUltima() >= AVISO_MS) return;
+      registrar();
+    };
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart', 'wheel'];
+    events.forEach((ev) => window.addEventListener(ev, onActividad, { passive: true }));
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', alVolver);
     return () => {
-      window.clearTimeout(timer);
-      events.forEach((ev) => window.removeEventListener(ev, resetIdleTimer));
+      window.clearInterval(intervalo);
+      events.forEach((ev) => window.removeEventListener(ev, onActividad));
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', alVolver);
+      setAvisoInactividad(null);
     };
   }, [authUser, logout]);
+  const seguirConectado = useCallback(() => seguirConectadoRef.current(), []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -1606,6 +1748,45 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (alerta) setAssistantMessages([alerta]);
   }, [activeEmpresa, activeRoute, assistantMessages.length, currentUser.rol, db, floatingAssistantOpen, ocultarMontos]);
 
+  // Conversación del asistente: se conserva al recargar la página (solo en esta pestaña,
+  // se borra al cerrar la pestaña o al cerrar sesión)
+  const chatKey = authUser && activeEmpresa.id ? `tc_asistente_${authUser.id}_${activeEmpresa.id}` : '';
+  const chatKeyRef = useRef('');
+  const chatRecienRestauradoRef = useRef(false);
+  useEffect(() => {
+    if (!chatKey || chatKeyRef.current === chatKey) return;
+    chatKeyRef.current = chatKey;
+    chatRecienRestauradoRef.current = true;
+    try {
+      const raw = sessionStorage.getItem(chatKey);
+      if (!raw) return;
+      const guardado = JSON.parse(raw) as { m?: AssistantMessage[]; mem?: AssistantSessionMemory };
+      if (Array.isArray(guardado.m) && guardado.m.length > 0) {
+        setAssistantMessages(guardado.m);
+        setAssistantMemory(guardado.mem || {});
+        alertasMostradasRef.current.add(activeEmpresa.id);
+      }
+    } catch {
+      // Sin almacenamiento disponible: la conversación simplemente no se conserva
+    }
+  }, [chatKey, activeEmpresa.id]);
+  useEffect(() => {
+    if (!chatKey || chatKeyRef.current !== chatKey) return;
+    if (chatRecienRestauradoRef.current) {
+      chatRecienRestauradoRef.current = false;
+      return;
+    }
+    try {
+      if (assistantMessages.length > 0) {
+        sessionStorage.setItem(chatKey, JSON.stringify({ m: assistantMessages.slice(-80), mem: assistantMemory }));
+      } else {
+        sessionStorage.removeItem(chatKey);
+      }
+    } catch {
+      // Cuota llena o almacenamiento bloqueado: se ignora
+    }
+  }, [chatKey, assistantMessages, assistantMemory]);
+
   // Acciones propuestas por el asistente: solo se aplican tras confirmación explícita
   const runAssistantPendingAction = useCallback(
     (messageId: string, action: AssistantPendingAction) => {
@@ -1794,6 +1975,8 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         dataLoading,
         reloadRemoteState,
         authNotice,
+        avisoInactividad,
+        seguirConectado,
         clearAuthNotice: () => setAuthNotice(null),
         login,
         logout,

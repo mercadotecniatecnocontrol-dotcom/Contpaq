@@ -392,7 +392,8 @@ export type FiscalRoute =
   | 'vinculaciones'
   | 'consumo'
   | 'asistente'
-  | 'control_pagos';
+  | 'control_pagos'
+  | 'resumen_proyectos';
 
 export interface PreferenciasNotificacion {
   cancelacion_proceso: boolean;
@@ -442,6 +443,8 @@ export interface ControlPagoFactura {
   pagos: PagoRegistrado[];
   historial: Array<{ fecha: string; usuario: string; accion: string; detalle: string }>;
   actualizado: string;
+  /** Proyecto al que pertenece la factura (para el resumen ejecutivo por proyecto) */
+  proyecto?: string;
 }
 
 export interface FiscalDatabaseState {

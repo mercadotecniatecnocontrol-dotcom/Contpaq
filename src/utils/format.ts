@@ -77,14 +77,14 @@ export function getMesesForYear(year: string) {
   }));
 }
 
-export function getAvailableYears(
-  cfdis: Array<{ fecha_fiscal: string }> = [],
-  minHistoryYears = 6,
-): string[] {
+/** Primer año seleccionable: desde 2014 la factura electrónica (CFDI) es obligatoria para todos. */
+export const PRIMER_ANIO_CFDI = 2014;
+
+export function getAvailableYears(cfdis: Array<{ fecha_fiscal: string }> = []): string[] {
   const set = new Set<string>();
   const latestBase = Math.max(2026, new Date().getFullYear());
-  for (let i = 0; i < minHistoryYears; i++) {
-    set.add(String(latestBase - i));
+  for (let y = latestBase; y >= PRIMER_ANIO_CFDI; y--) {
+    set.add(String(y));
   }
   for (const c of cfdis) {
     const y = c.fecha_fiscal?.slice(0, 4);
