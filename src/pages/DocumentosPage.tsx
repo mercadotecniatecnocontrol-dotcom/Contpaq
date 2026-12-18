@@ -56,6 +56,8 @@ export const DocumentosPage: React.FC = () => {
   const [uploadingPdf, setUploadingPdf] = useState(false);
 
   const isReadOnly = currentUser.rol === 'consulta';
+  // La constancia (CSF) no trae folio: su identificador es el idCIF (18-dic-2026).
+  const etiquetaFolio = (tipo?: TipoDocumentoFiscal) => (tipo === 'constancia' ? 'idCIF' : 'Folio');
 
   const docsEmpresa = db.documentos.filter((d) => d.empresa_id === activeEmpresa.id);
   const activeDoc = docsEmpresa.find((d) => d.tipo === selectedTipo);
@@ -246,7 +248,7 @@ export const DocumentosPage: React.FC = () => {
                 </p>
                 <p className="truncate text-[11px] text-slate-500">
                   {activeDoc
-                    ? `${activeDoc.archivo_nombre} · Folio ${activeDoc.folio_documento} · Consulta ${formatShortDate(activeDoc.fecha_consulta)}`
+                    ? `${activeDoc.archivo_nombre} · ${etiquetaFolio(activeDoc.tipo)} ${activeDoc.folio_documento} · Consulta ${formatShortDate(activeDoc.fecha_consulta)}`
                     : 'Sin archivo cargado aún'}
                 </p>
               </div>
@@ -288,7 +290,7 @@ export const DocumentosPage: React.FC = () => {
                   onClick={() => {
                     if (!activeDoc) return;
                     setMailMessage(
-                      `Adjuntamos información vigente de ${activeDoc.titulo} correspondiente a ${activeEmpresa.razon_social} (RFC: ${activeEmpresa.rfc}), Folio ${activeDoc.folio_documento}, con sentido ${activeDoc.sentido.toUpperCase()} y fecha de consulta ${formatShortDate(activeDoc.fecha_consulta)}.`,
+                      `Adjuntamos información vigente de ${activeDoc.titulo} correspondiente a ${activeEmpresa.razon_social} (RFC: ${activeEmpresa.rfc}), ${etiquetaFolio(activeDoc.tipo)} ${activeDoc.folio_documento}, con sentido ${activeDoc.sentido.toUpperCase()} y fecha de consulta ${formatShortDate(activeDoc.fecha_consulta)}.`,
                     );
                     setMailOpen(true);
                   }}
@@ -387,7 +389,7 @@ export const DocumentosPage: React.FC = () => {
                     </div>
                     <div>
                       <span className="text-[10px] font-semibold uppercase text-slate-500">
-                        Folio / Fecha emisión
+                        {etiquetaFolio(activeDoc.tipo)} / Fecha emisión
                       </span>
                       <p className="mt-0.5 font-mono-code font-medium text-slate-800">
                         {activeDoc.folio_documento} · {formatShortDate(activeDoc.fecha_consulta)}
@@ -571,7 +573,9 @@ export const DocumentosPage: React.FC = () => {
 
                 <div>
                   <label className="mb-1 block font-semibold text-slate-700">
-                    Folio del documento
+                    {selectedTipo === 'constancia'
+                      ? 'idCIF (número que aparece arriba, junto al código QR de la constancia)'
+                      : 'Folio del documento'}
                   </label>
                   <input
                     type="text"
