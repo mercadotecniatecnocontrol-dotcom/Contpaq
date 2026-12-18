@@ -348,18 +348,10 @@ export function inspectAndValidateEfirma(params: {
     };
   }
 
-  // En certificados SAT reales, keyUsage de FIEL incluye firma digital
-  if (
-    Array.isArray(x509.keyUsage) &&
-    x509.keyUsage.length > 0 &&
-    !x509.keyUsage.some((u: string) => /digital\s*signature/i.test(u))
-  ) {
-    return {
-      ok: false,
-      error:
-        'El certificado X.509 no cuenta con el uso de clave requerido para firma digital (e.firma FIEL).',
-    };
-  }
+  // (18-dic-2026) Se quitó la revisión de "uso de clave": en Node, x509.keyUsage NO trae
+  // los usos básicos (digitalSignature), trae los usos extendidos como OID
+  // (ej. 1.3.6.1.5.5.7.3.2), así que rechazaba TODAS las e.firma reales del SAT.
+  // La distinción FIEL vs. CSD ya la hace el paso 2.
 
   // 3. Validar vigencia real del certificado X.509
   const dFrom = new Date(x509.validFrom);
