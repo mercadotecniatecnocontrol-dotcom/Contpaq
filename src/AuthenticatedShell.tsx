@@ -11,7 +11,7 @@ import {
 } from './components/layout/AyudaProfileModals';
 import { CfdiDetailModal } from './components/shared/CfdiDetailModal';
 import { PdfRepresentationModal } from './components/shared/PdfRepresentationModal';
-import { PrimerosPasos, rutaNecesitaDatos } from './components/shared/PrimerosPasos';
+import { PrimerosPasos } from './components/shared/PrimerosPasos';
 import { useTablasResponsivas } from './components/shared/useTablasResponsivas';
 
 // Cada sección se descarga solo cuando se abre (carga inicial más ligera)
@@ -156,14 +156,8 @@ const AuthenticatedShell: React.FC = () => {
 
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
           <div key={`${activeRoute}-${activeEmpresa.id}`} className="animate-page-enter">
-            {sinCfdis && rutaNecesitaDatos(activeRoute) ? (
-              <PrimerosPasos modo="completo" />
-            ) : (
-              <>
-                {activeRoute === 'dashboard' && <PrimerosPasos modo="aviso" />}
-                <Suspense fallback={<CargandoSeccion />}>{renderPage()}</Suspense>
-              </>
-            )}
+            {activeRoute === 'dashboard' && <PrimerosPasos modo={sinCfdis ? 'ventana' : 'aviso'} />}
+            <Suspense fallback={<CargandoSeccion />}>{renderPage()}</Suspense>
           </div>
         </main>
       </div>

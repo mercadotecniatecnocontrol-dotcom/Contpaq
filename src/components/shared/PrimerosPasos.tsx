@@ -3,21 +3,6 @@ import { ArrowRight, CheckCircle2, FileCheck2, KeyRound, UploadCloud, X } from '
 import type { FiscalRoute } from '../../types/fiscal';
 import { canAccessRoute, useFiscal } from '../../context/FiscalContext';
 
-/** Secciones que no muestran nada útil mientras la empresa no tenga facturas cargadas. */
-const RUTAS_CON_DATOS: FiscalRoute[] = [
-  'dashboard',
-  'emitidos',
-  'recibidos',
-  'iva',
-  'isr',
-  'visor',
-  'indicadores',
-  'control_pagos',
-  'resumen_proyectos',
-  'vinculaciones',
-];
-export const rutaNecesitaDatos = (r: FiscalRoute) => RUTAS_CON_DATOS.includes(r);
-
 const CLAVE_OCULTO = 'tc_primeros_pasos_oculto';
 
 interface Paso {
@@ -30,12 +15,13 @@ interface Paso {
 }
 
 /**
- * Guía de 3 pasos para empezar:
- *  - modo "completo": ocupa la pantalla cuando la empresa aún no tiene facturas.
- *  - modo "aviso": franja en el Dashboard con los pasos que faltan (se puede ocultar en la sesión).
+ * Guía de 3 pasos para empezar, encima del Dashboard:
+ *  - modo "ventana": ventana sobre el Dashboard cuando la empresa aún no tiene facturas.
+ *  - modo "aviso": franja con los pasos que faltan cuando ya hay facturas.
+ * Las dos se pueden cerrar y no vuelven a salir en esa sesión del navegador.
  */
-export const PrimerosPasos: React.FC<{ modo: 'completo' | 'aviso' }> = ({ modo }) => {
-  const { db, activeEmpresa, activeRoute, navigate, currentUser } = useFiscal();
+export const PrimerosPasos: React.FC<{ modo: 'ventana' | 'aviso' }> = ({ modo }) => {
+  const { db, activeEmpresa, navigate, currentUser } = useFiscal();
   const [oculto, setOculto] = useState(() => {
     try {
       return sessionStorage.getItem(`${CLAVE_OCULTO}_${activeEmpresa.id}`) === '1';
@@ -72,9 +58,21 @@ export const PrimerosPasos: React.FC<{ modo: 'completo' | 'aviso' }> = ({ modo }
   ].filter((p) => canAccessRoute(currentUser.rol, p.route));
 
   const faltan = pasos.filter((p) => !p.hecho);
+  const ocultar = () => {
+    setOculto(true);
+    try {
+      sessionStorage.setItem(`${CLAVE_OCULTO}_${activeEmpresa.id}`, '1');
+    } catch {
+      // ignorar
+    }
+  };
+  const ir = (route: FiscalRoute) => {
+    ocultar();
+    navigate(route);
+  };
+  if (oculto || faltan.length === 0) return null;
 
   if (modo === 'aviso') {
-    if (oculto || faltan.length === 0) return null;
     return (
       <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
@@ -94,14 +92,7 @@ export const PrimerosPasos: React.FC<{ modo: 'completo' | 'aviso' }> = ({ modo }
           type="button"
           aria-label="Ocultar aviso"
           className="btn btn-secondary btn-icon self-start"
-          onClick={() => {
-            setOculto(true);
-            try {
-              sessionStorage.setItem(`${CLAVE_OCULTO}_${activeEmpresa.id}`, '1');
-            } catch {
-              // ignorar
-            }
-          }}
+          onClick={ocultar}
         >
           <X className="h-4 w-4" />
         </button>
@@ -110,49 +101,59 @@ export const PrimerosPasos: React.FC<{ modo: 'completo' | 'aviso' }> = ({ modo }
   }
 
   return (
-    <div className="mx-auto max-w-3xl py-4 sm:py-8">
-      <div className="text-center">
-        <p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Primeros pasos</p>
-        <h1 className="mt-1 text-2xl font-bold text-slate-900">
-          {activeRoute === 'dashboard' ? 'Configura' : 'Para ver esta sección, configura'} {activeEmpresa.razon_social}
-        </h1>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-slate-500">
-          Todavía no hay facturas cargadas para esta empresa, por eso no hay cifras que mostrar. Completa estos pasos y el
+    <div
+      className="no-print animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) ocultar();
+      }}
+    >
+      <div className="animate-modal-pop max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-slate-50 p-5 shadow-2xl sm:p-7">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Primeros pasos</p>
+            <h2 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">Configura {activeEmpresa.razon_social}</h2>
+          </div>
+          <button type="button" aria-label="Cerrar" onClick={ocultar} className="btn btn-secondary btn-icon">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-slate-500">
+          Todavía no hay facturas cargadas para esta empresa, por eso el tablero está en ceros. Completa estos pasos y el
           portal empezará a calcular todo automáticamente.
         </p>
-      </div>
-      <ol className="mt-7 space-y-3">
-        {pasos.map((p, i) => (
-          <li
-            key={p.route}
-            className={`flex flex-col gap-3 rounded-2xl border bg-white p-4 sm:flex-row sm:items-center ${
-              p.hecho ? 'border-emerald-200' : 'border-slate-200'
-            }`}
-          >
-            <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
-                p.hecho ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
+        <ol className="mt-5 space-y-3">
+          {pasos.map((p, i) => (
+            <li
+              key={p.route}
+              className={`flex flex-col gap-3 rounded-2xl border bg-white p-4 sm:flex-row sm:items-center ${
+                p.hecho ? 'border-emerald-200' : 'border-slate-200'
               }`}
             >
-              {p.hecho ? <CheckCircle2 className="h-5 w-5" /> : i + 1}
-            </span>
-            <div className="flex-1">
-              <p className="font-semibold text-slate-900">{p.titulo}</p>
-              <p className="text-sm text-slate-500">{p.hecho ? 'Listo.' : p.detalle}</p>
-            </div>
-            {!p.hecho && (
-              <button type="button" onClick={() => navigate(p.route)} className="btn btn-primary self-start sm:self-auto">
-                {p.boton} <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
-          </li>
-        ))}
-      </ol>
-      {pasos.length === 0 && (
-        <p className="mt-6 text-center text-sm text-slate-500">
-          Pide a Contabilidad o a un administrador que cargue las facturas de la empresa.
-        </p>
-      )}
+              <span
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
+                  p.hecho ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
+                }`}
+              >
+                {p.hecho ? <CheckCircle2 className="h-5 w-5" /> : i + 1}
+              </span>
+              <div className="flex-1">
+                <p className="font-semibold text-slate-900">{p.titulo}</p>
+                <p className="text-sm text-slate-500">{p.hecho ? 'Listo.' : p.detalle}</p>
+              </div>
+              {!p.hecho && (
+                <button type="button" onClick={() => ir(p.route)} className="btn btn-primary self-start sm:self-auto">
+                  {p.boton} <ArrowRight className="h-4 w-4" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+        <div className="mt-5 flex justify-end">
+          <button type="button" onClick={ocultar} className="btn btn-secondary">
+            Ver el tablero
+          </button>
+        </div>
+      </div>
     </div>
   );
 };
