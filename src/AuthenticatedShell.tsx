@@ -36,11 +36,10 @@ const ResumenProyectosPage = React.lazy(() => import('./pages/ResumenProyectosPa
 const SIDEBAR_STORAGE_KEY = 'tecnocontrol_sidebar_collapsed';
 
 const AuthenticatedShell: React.FC = () => {
-  const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid, db, avisoInactividad, seguirConectado, logout } =
+  const { activeRoute, activeEmpresa, toastMessage, pdfCfdiUuid, avisoInactividad, seguirConectado, logout } =
     useFiscal();
   // En celular las tablas se muestran como tarjetas
   useTablasResponsivas();
-  const sinCfdis = !db.cfdis.some((c) => c.empresa_id === activeEmpresa.id && !c.solo_en_sat);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -156,7 +155,7 @@ const AuthenticatedShell: React.FC = () => {
 
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-5 sm:px-6 sm:py-6 print:max-w-none print:p-0">
           <div key={`${activeRoute}-${activeEmpresa.id}`} className="animate-page-enter">
-            {activeRoute === 'dashboard' && <PrimerosPasos modo={sinCfdis ? 'ventana' : 'aviso'} />}
+            {activeRoute === 'dashboard' && <PrimerosPasos />}
             <Suspense fallback={<CargandoSeccion />}>{renderPage()}</Suspense>
           </div>
         </main>

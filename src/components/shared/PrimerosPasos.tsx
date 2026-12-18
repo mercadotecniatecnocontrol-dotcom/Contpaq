@@ -3,7 +3,22 @@ import { ArrowRight, CheckCircle2, FileCheck2, KeyRound, UploadCloud, X } from '
 import type { FiscalRoute } from '../../types/fiscal';
 import { canAccessRoute, useFiscal } from '../../context/FiscalContext';
 
-const CLAVE_OCULTO = 'tc_primeros_pasos_oculto';
+/** Prefijo de las marcas "ya la cerré"; se borran al iniciar o cerrar sesión (FiscalContext). */
+export const PREFIJO_PRIMEROS_PASOS = 'tc_primeros_pasos_';
+const leer = (k: string) => {
+  try {
+    return sessionStorage.getItem(k) === '1';
+  } catch {
+    return false;
+  }
+};
+const marcar = (k: string) => {
+  try {
+    sessionStorage.setItem(k, '1');
+  } catch {
+    // ignorar
+  }
+};
 
 interface Paso {
   titulo: string;
@@ -15,20 +30,17 @@ interface Paso {
 }
 
 /**
- * Guía de 3 pasos para empezar, encima del Dashboard:
- *  - modo "ventana": ventana sobre el Dashboard cuando la empresa aún no tiene facturas.
- *  - modo "aviso": franja con los pasos que faltan cuando ya hay facturas.
- * Las dos se pueden cerrar y no vuelven a salir en esa sesión del navegador.
+ * Guía de 3 pasos encima del Dashboard. Aparece en CADA inicio de sesión mientras falte algún paso:
+ *  1) primero como ventana sobre el tablero;
+ *  2) al cerrarla, como franja azul arriba del tablero (también se puede cerrar).
+ * Cuando los 3 pasos están completos deja de aparecer.
  */
-export const PrimerosPasos: React.FC<{ modo: 'ventana' | 'aviso' }> = ({ modo }) => {
+export const PrimerosPasos: React.FC = () => {
   const { db, activeEmpresa, navigate, currentUser } = useFiscal();
-  const [oculto, setOculto] = useState(() => {
-    try {
-      return sessionStorage.getItem(`${CLAVE_OCULTO}_${activeEmpresa.id}`) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const claveVentana = `${PREFIJO_PRIMEROS_PASOS}ventana_${activeEmpresa.id}`;
+  const claveAviso = `${PREFIJO_PRIMEROS_PASOS}aviso_${activeEmpresa.id}`;
+  const [ventanaCerrada, setVentanaCerrada] = useState(() => leer(claveVentana));
+  const [avisoCerrado, setAvisoCerrado] = useState(() => leer(claveAviso));
 
   const pasos: Paso[] = [
     {
@@ -58,21 +70,23 @@ export const PrimerosPasos: React.FC<{ modo: 'ventana' | 'aviso' }> = ({ modo })
   ].filter((p) => canAccessRoute(currentUser.rol, p.route));
 
   const faltan = pasos.filter((p) => !p.hecho);
+  const sinFacturas = !pasos[0]?.hecho && pasos[0]?.route === 'sincronizacion';
   const ocultar = () => {
-    setOculto(true);
-    try {
-      sessionStorage.setItem(`${CLAVE_OCULTO}_${activeEmpresa.id}`, '1');
-    } catch {
-      // ignorar
-    }
+    setVentanaCerrada(true);
+    marcar(claveVentana);
+  };
+  const cerrarAviso = () => {
+    setAvisoCerrado(true);
+    marcar(claveAviso);
   };
   const ir = (route: FiscalRoute) => {
     ocultar();
     navigate(route);
   };
-  if (oculto || faltan.length === 0) return null;
+  if (faltan.length === 0) return null;
 
-  if (modo === 'aviso') {
+  if (ventanaCerrada) {
+    if (avisoCerrado) return null;
     return (
       <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:flex-row sm:items-center">
         <div className="flex-1">
@@ -92,7 +106,7 @@ export const PrimerosPasos: React.FC<{ modo: 'ventana' | 'aviso' }> = ({ modo })
           type="button"
           aria-label="Ocultar aviso"
           className="btn btn-secondary btn-icon self-start"
-          onClick={ocultar}
+          onClick={cerrarAviso}
         >
           <X className="h-4 w-4" />
         </button>
@@ -118,8 +132,9 @@ export const PrimerosPasos: React.FC<{ modo: 'ventana' | 'aviso' }> = ({ modo })
           </button>
         </div>
         <p className="mt-2 text-sm text-slate-500">
-          Todavía no hay facturas cargadas para esta empresa, por eso el tablero está en ceros. Completa estos pasos y el
-          portal empezará a calcular todo automáticamente.
+          {sinFacturas
+            ? 'Todavía no hay facturas cargadas para esta empresa, por eso el tablero está en ceros. Completa estos pasos y el portal empezará a calcular todo automáticamente.'
+            : `Te falta${faltan.length > 1 ? 'n' : ''} ${faltan.length} paso${faltan.length > 1 ? 's' : ''} para completar la configuración. Esta ventana aparecerá cada vez que inicies sesión hasta que todo esté listo.`}
         </p>
         <ol className="mt-5 space-y-3">
           {pasos.map((p, i) => (

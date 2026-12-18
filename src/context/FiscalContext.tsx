@@ -531,6 +531,12 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!res.ok || !res.user) {
         return { ok: false, error: res.error || 'No fue posible iniciar sesión.' };
       }
+      // Cada inicio de sesión vuelve a mostrar la guía de Primeros pasos (si falta algo)
+      try {
+        for (const k of Object.keys(sessionStorage)) if (k.startsWith('tc_primeros_pasos_')) sessionStorage.removeItem(k);
+      } catch {
+        // ignorar
+      }
       setDataLoading(true);
       setAuthUser(res.user);
       setRolSimuladoState(res.user.rol);
@@ -546,8 +552,9 @@ export const FiscalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     purgeLegacyClientStorage(true);
     try {
       localStorage.removeItem(PREFS_EMPRESA_KEY);
-      // Conversaciones del asistente guardadas en esta pestaña
-      for (const k of Object.keys(sessionStorage)) if (k.startsWith('tc_asistente_')) sessionStorage.removeItem(k);
+      // Conversaciones del asistente y avisos de "Primeros pasos" de esta sesión
+      for (const k of Object.keys(sessionStorage))
+        if (k.startsWith('tc_asistente_') || k.startsWith('tc_primeros_pasos_')) sessionStorage.removeItem(k);
     } catch {
       // ignore
     }
